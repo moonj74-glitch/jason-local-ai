@@ -1,0 +1,165 @@
+"""Single-user, loopback-only API and static interface. No external dependencies."""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import json
+import os
+import secrets
+import sys
+from urllib.parse import urlsplit
+
+from . import __version__
+from .model import LocalModel, ModelUnavailable, build_context
+from .storage import Store
+
+
+WEB_DIR = Path(__file__).with_name("web")
+FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+}
+
+
+def default_data_dir() -> Path:
+    explicit = os.getenv("LAI_DATA_DIR")
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    if sys.platform == "win32":
+        return Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "JasonLocalAI"
+    return Path.home() / ".local" / "share" / "jason-local-ai"
+
+
+def make_server(store: Store, model: LocalModel, port: int = 8765) -> ThreadingHTTPServer:
+    token = secrets.token_urlsafe(32)
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "JasonLocalAI/" + __version__
+
+        def log_message(self, _format, *_args):
+            # Requests and pasted prompts should not be copied into terminal logs.
+            return
+
+        def _common_headers(self, content_type: str, length: int):
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(length))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            )
+
+        def send_bytes(self, status: int, payload: bytes, content_type: str):
+            self.send_response(status)
+            self._common_headers(content_type, len(payload))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def send_json(self, status: int, result: dict | list):
+            self.send_bytes(status, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        def _host_allowed(self) -> bool:
+            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+                self.send_json(403, {"error": "Only the local interface is permitted."})
+                return False
+            return True
+
+        def do_GET(self):
+            if not self._host_allowed():
+                return
+            route = urlsplit(self.path).path
+            if route in FILES:
+                filename, content_type = FILES[route]
+                self.send_bytes(200, (WEB_DIR / filename).read_bytes(), content_type)
+            elif route == "/api/bootstrap":
+                self.send_json(200, {"version": __version__, "csrf_token": token, "local_model": model.base, "projects": store.projects()})
+            elif route == "/api/export":
+                payload = json.dumps(store.export(), ensure_ascii=False, indent=2).encode("utf-8")
+                self.send_response(200)
+                self._common_headers("application/json; charset=utf-8", len(payload))
+                self.send_header("Content-Disposition", 'attachment; filename="LAI APPv1 - Local Data Export.json"')
+                self.end_headers()
+                self.wfile.write(payload)
+            elif route == "/api/projects":
+                self.send_json(200, store.projects())
+            elif route.startswith("/api/project/"):
+                code = route.removeprefix("/api/project/")
+                project = store.project(code)
+                if project:
+                    self.send_json(200, {"project": project, "ledger": store.entries(code), "messages": store.messages(code)})
+                else:
+                    self.send_json(404, {"error": "Unknown project."})
+            else:
+                self.send_json(404, {"error": "Not found."})
+
+        def do_POST(self):
+            if not self._host_allowed():
+                return
+            origin = f"http://127.0.0.1:{self.server.server_port}"
+            if self.headers.get("Origin", origin) != origin or self.headers.get("X-LAI-Token") != token:
+                self.send_json(403, {"error": "Untrusted request."})
+                return
+            if self.headers.get_content_type() != "application/json":
+                self.send_json(415, {"error": "JSON requests only."})
+                return
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 30000:
+                    raise ValueError("Request must contain at most 30 KB of JSON.")
+                payload = json.loads(self.rfile.read(size))
+                if not isinstance(payload, dict):
+                    raise ValueError("JSON object required.")
+                route = urlsplit(self.path).path
+                code = payload.get("project_code", "")
+                if route == "/api/projects":
+                    result = store.create_project(payload.get("code", ""), payload.get("title", ""))
+                elif route == "/api/instructions":
+                    result = store.update_instructions(code, payload.get("instructions", ""))
+                elif route == "/api/ledger":
+                    result = store.add_entry(code, payload.get("status", ""), payload.get("body", ""), payload.get("source", ""))
+                elif route == "/api/chat":
+                    project = store.project(code)
+                    if not project:
+                        raise ValueError("Unknown project.")
+                    prompt = payload.get("prompt", "")
+                    evidence = payload.get("evidence", "")
+                    if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 8000:
+                        raise ValueError("A message of 1–8,000 characters is required.")
+                    if not isinstance(evidence, str) or len(evidence) > 12000:
+                        raise ValueError("Evidence must contain no more than 12,000 characters.")
+                    source_message = prompt.strip()
+                    if evidence.strip():
+                        source_message += "\n\n[Supplied evidence]\n" + evidence.strip()
+                    context = build_context(project, store.entries(code, ("accepted", "held")), store.messages(code, 8), prompt, evidence)
+                    response = model.chat(context)
+                    store.save_exchange(code, source_message, response)
+                    result = {"answer": response}
+                else:
+                    self.send_json(404, {"error": "Unknown endpoint."})
+                    return
+                self.send_json(200, result)
+            except ModelUnavailable as exc:
+                self.send_json(503, {"error": str(exc)})
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                self.send_json(400, {"error": str(exc)})
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def main():
+    port = int(os.getenv("LAI_PORT", "8765"))
+    if not 1 <= port <= 65535:
+        raise SystemExit("LAI_PORT must be a valid local port.")
+    store = Store(default_data_dir() / "local-ai.sqlite3")
+    model = LocalModel()
+    with make_server(store, model, port) as server:
+        print(f"Jason Local AI {__version__}: http://127.0.0.1:{port}")
+        print("All chats and records are local. No cloud provider is configured.")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\nStopped.")
+

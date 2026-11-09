@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Jason Local AI</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Projects">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">JM</div>
+        <div><strong>Jason Local AI</strong><span>Private desktop workspace</span></div>
+      </div>
+      <div class="side-heading"><span>PROJECTS</span><button type="button" id="new-project" class="icon-button" aria-label="Add project">+</button></div>
+      <nav id="projects" class="project-list" aria-label="Choose project"></nav>
+      <div class="sidebar-bottom">
+        <div class="privacy-note"><span class="privacy-dot"></span><strong>On-device by design</strong><p>Chats and project records stay in your selected local data folder. The app connects only to a local model server.</p></div>
+        <a class="secondary-button" href="/api/export" download>↓ Download local data export</a>
+        <small>Export only when you choose. Source code and private data are kept separately.</small>
+      </div>
+    </aside>
+
+    <main class="main-panel">
+      <header class="topbar">
+        <div><span class="eyebrow" id="project-code">GENERAL</span><h1 id="project-title">General</h1></div>
+        <div class="runtime-status" id="runtime-status" role="status"><span class="status-light"></span> Model connection untested</div>
+      </header>
+      <div id="messages" class="conversation" aria-live="polite">
+        <section class="empty-state"><div class="empty-icon" aria-hidden="true">✦</div><h2>Your private workspace</h2><p>Choose a project, enter a question, and use a model running on your own computer. You can add source excerpts directly when accuracy matters.</p></section>
+      </div>
+      <form id="chat-form" class="composer">
+        <label for="message">Your message</label>
+        <textarea id="message" rows="3" maxlength="8000" required placeholder="Ask a question, explore an idea, or work with your sources…"></textarea>
+        <details class="evidence"><summary>Attach a source excerpt manually <span>(optional)</span></summary>
+          <label for="evidence-text">Include source title, edition, page or other locator when known.</label>
+          <textarea id="evidence-text" rows="4" maxlength="12000" placeholder="Source: ...\nPage or section: ...\nExcerpt: ..."></textarea>
+        </details>
+        <div class="composer-actions"><small id="model-address">Model server: 127.0.0.1:8080</small><button id="send" type="submit" class="primary-button">Send <span aria-hidden="true">↗</span></button></div>
+        <p id="error" class="error" role="alert" hidden></p>
+      </form>
+    </main>
+
+    <aside class="context-panel" aria-label="Project memory and rules">
+      <div class="context-heading"><span class="eyebrow">PROJECT SETTINGS</span><h2>Rules & memory</h2><p>These are your editable records. The model cannot change them itself.</p></div>
+      <section class="context-section"><h3>Project instructions</h3><label for="instructions">How should the assistant work in this project?</label><textarea id="instructions" rows="5" maxlength="12000" placeholder="Voice, scope, evidence rules, protected work…"></textarea><button type="button" class="secondary-button" id="save-instructions">Save instructions</button></section>
+      <section class="context-section memory-section"><h3>Decision ledger</h3><p class="helper">Accepted decisions and holds guide the assistant. Proposals stay separate.</p>
+        <form id="ledger-form">
+          <label for="entry-status">Status</label><select id="entry-status"><option value="proposed">Proposed</option><option value="accepted">Accepted</option><option value="held">Held</option><option value="superseded">Superseded</option></select>
+          <label for="entry-body">Statement</label><textarea id="entry-body" rows="3" maxlength="4000" required placeholder="Exact decision, instruction, or hold…"></textarea>
+          <label for="entry-source">Source or approval reference</label><input id="entry-source" maxlength="500" placeholder="Example: Jason's instruction, 2026-11-08">
+          <button type="submit" class="secondary-button">Add record</button>
+        </form>
+        <div id="ledger" class="ledger-list"></div>
+      </section>
+      <p id="note-status" class="notice" role="status"></p>
+    </aside>
+  </div>
+
+  <dialog id="project-dialog" class="project-dialog">
+    <form id="project-form">
+      <h2>New project</h2><p>Create an isolated workspace. Its records will not be mixed with another project.</p>
+      <label for="new-code">Short project code</label><input id="new-code" maxlength="20" required placeholder="Example: HCDD" pattern="[A-Za-z][A-Za-z0-9-]{1,19}">
+      <label for="new-title">Project title</label><input id="new-title" maxlength="120" required placeholder="Example: How Christian Doctrine Developed">
+      <div class="dialog-actions"><button type="button" class="secondary-button" id="cancel-project">Cancel</button><button type="submit" class="primary-button">Create project</button></div>
+      <p id="dialog-error" class="error" role="alert" hidden></p>
+    </form>
+  </dialog>
+</body>
+</html>
+
