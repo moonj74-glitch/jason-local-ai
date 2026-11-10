@@ -72,6 +72,9 @@ class LocalModel:
             raise ModelUnavailable("The local server did not identify its model.")
         return model_id
 
+    def is_ready(self) -> bool:
+        return self._json_request("/health").get("status") == "ok"
+
     def chat(self, messages: list[dict]) -> str:
         result = self._json_request("/v1/chat/completions", {
             "model": self.model_id(),
@@ -81,12 +84,22 @@ class LocalModel:
             "temperature": 0.5,
         })
         try:
-            text = result["choices"][0]["message"]["content"]
+            choice = result["choices"][0]
+            message = choice["message"]
         except (KeyError, TypeError, IndexError) as exc:
             raise ModelUnavailable("The local server returned no chat completion.") from exc
-        if not isinstance(text, str):
+        if not isinstance(message, dict):
+            raise ModelUnavailable("The local server returned no chat completion.")
+        text = message.get("content")
+        if text is not None and not isinstance(text, str):
             raise ModelUnavailable("The local server returned a non-text answer.")
-        return text.strip()
+        answer = text.strip() if text else ""
+        if answer:
+            return answer
+        if choice.get("finish_reason") == "length":
+            raise ModelUnavailable("The local model reached its output limit before giving an answer. "
+                                   "Restart it with Start Jason Local AI and try again.")
+        raise ModelUnavailable("The local model returned an empty reply. Try sending your message again.")
 
 
 def build_context(project: dict, ledger: list[dict], history: list[dict], prompt: str, evidence: str) -> list[dict]:
@@ -108,7 +121,14 @@ def build_context(project: dict, ledger: list[dict], history: list[dict], prompt
     user = prompt.strip()
     if evidence.strip():
         user += "\n\n[Manually supplied source excerpts; cite their actual labels, do not invent sources]\n" + evidence.strip()
-    return [{"role": "system", "content": "\n".join(rules)}] + [
-        {"role": m["role"], "content": m["content"]} for m in history
-    ] + [{"role": "user", "content": user}]
+    previous_messages = []
+    for message in history:
+        if message["role"] == "assistant" and not message["content"].strip():
+            # Older versions could save an unsuccessful exchange as an empty reply.
+            if previous_messages and previous_messages[-1]["role"] == "user":
+                previous_messages.pop()
+            continue
+        previous_messages.append({"role": message["role"], "content": message["content"]})
+    return [{"role": "system", "content": "\n".join(rules)}, *previous_messages,
+            {"role": "user", "content": user}]
 

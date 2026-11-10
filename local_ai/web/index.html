@@ -33,8 +33,16 @@
       </div>
       <form id="chat-form" class="composer">
         <label for="message">Your message</label>
-        <textarea id="message" rows="3" maxlength="8000" required placeholder="Ask a question, explore an idea, or work with your sources…"></textarea>
-        <details class="evidence"><summary>Attach a source excerpt manually <span>(optional)</span></summary>
+        <textarea id="message" rows="3" maxlength="8000" required aria-describedby="message-keys" placeholder="Ask a question, explore an idea, or work with your sources…"></textarea>
+        <small id="message-keys" class="helper">Enter to send · Shift+Enter for a new line</small>
+        <details class="evidence" id="evidence-panel"><summary>Sources and excerpts <span>(optional)</span></summary>
+          <label for="source-file">Choose a local file (.docx, .txt, or .md)</label>
+          <input id="source-file" type="file" accept=".docx,.txt,.md">
+          <button id="save-source" type="button" class="secondary-button">Save file to this project</button>
+          <label for="saved-sources">Saved project sources</label>
+          <select id="saved-sources"></select>
+          <button id="open-source" type="button" class="secondary-button" disabled>Open selected source</button>
+          <p id="source-status" class="helper" role="status"></p>
           <label for="evidence-text">Include source title, edition, page or other locator when known.</label>
           <textarea id="evidence-text" rows="4" maxlength="12000" placeholder="Source: ...\nPage or section: ...\nExcerpt: ..."></textarea>
         </details>
@@ -51,7 +59,7 @@
           <label for="entry-status">Status</label><select id="entry-status"><option value="proposed">Proposed</option><option value="accepted">Accepted</option><option value="held">Held</option><option value="superseded">Superseded</option></select>
           <label for="entry-body">Statement</label><textarea id="entry-body" rows="3" maxlength="4000" required placeholder="Exact decision, instruction, or hold…"></textarea>
           <label for="entry-source">Source or approval reference</label><input id="entry-source" maxlength="500" placeholder="Example: Jason's instruction, 2026-11-08">
-          <button type="submit" class="secondary-button">Add record</button>
+          <button id="add-record" type="submit" class="secondary-button">Add record</button>
         </form>
         <div id="ledger" class="ledger-list"></div>
       </section>
@@ -67,6 +75,17 @@
       <div class="dialog-actions"><button type="button" class="secondary-button" id="cancel-project">Cancel</button><button type="submit" class="primary-button">Create project</button></div>
       <p id="dialog-error" class="error" role="alert" hidden></p>
     </form>
+  </dialog>
+  <dialog id="source-dialog" class="project-dialog" aria-labelledby="source-name">
+    <h2 id="source-name">Saved source</h2>
+    <label for="source-text">Select the passage you want to use (up to 4,000 characters).</label>
+    <textarea id="source-text" rows="11" readonly></textarea>
+    <div class="dialog-actions">
+      <button id="use-source" type="button" class="primary-button">Add to chat</button>
+      <button id="draft-source-note" type="button" class="secondary-button">Draft memory note</button>
+    </div>
+    <div class="dialog-actions"><button id="close-source" type="button" class="secondary-button">Close source</button></div>
+    <p id="source-error" class="error" role="alert" hidden></p>
   </dialog>
 </body>
 </html>

@@ -1,6 +1,8 @@
 """Behavioral checks using only temporary data and a fake loopback model."""
 
+from base64 import b64encode
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
@@ -8,6 +10,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from zipfile import ZipFile
 
 from local_ai.model import LocalModel, ModelUnavailable, build_context
 from local_ai.server import make_server
@@ -17,6 +20,7 @@ from local_ai.storage import Store
 class FakeModelHandler(BaseHTTPRequestHandler):
     observed = []
     redirect = False
+    completion = None
 
     def log_message(self, *_args):
         pass
@@ -32,7 +36,8 @@ class FakeModelHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.observed.append(data)
-        self.reply({"choices": [{"message": {"content": "An answer from a fake local model."}}]})
+        choice = self.completion or {"message": {"content": "An answer from a fake local model."}}
+        self.reply({"choices": [choice]})
 
     def reply(self, data):
         raw = json.dumps(data).encode()
@@ -50,6 +55,7 @@ class LocalAiTests(unittest.TestCase):
         self.store = Store(Path(self.folder.name) / "private.sqlite3")
         FakeModelHandler.observed = []
         FakeModelHandler.redirect = False
+        FakeModelHandler.completion = None
         self.fake = ThreadingHTTPServer(("127.0.0.1", 0), FakeModelHandler)
         self.addCleanup(self.fake.server_close)
         threading.Thread(target=self.fake.serve_forever, daemon=True).start()
@@ -136,6 +142,67 @@ class LocalAiTests(unittest.TestCase):
         result = self.request("/api/chat", {"project_code": "OFFLINE", "prompt": "Test offline failure"}, expected=503)
         self.assertIn("No cloud fallback", result["error"])
         self.assertEqual(self.request("/api/project/OFFLINE")["messages"], [])
+
+    def test_empty_reply_fails_without_saving_an_exchange(self):
+        for message in ({"content": "  \n"}, {"content": None}, {"reasoning_content": "Synthetic reasoning"}):
+            with self.subTest(message=message):
+                FakeModelHandler.completion = {"message": message, "finish_reason": "length"}
+                result = self.request("/api/chat", {"project_code": "GENERAL", "prompt": "Answer briefly"}, expected=503)
+                self.assertIn("output limit", result["error"])
+                self.assertEqual(self.request("/api/project/GENERAL")["messages"], [])
+
+    def test_old_empty_exchange_stays_saved_but_is_excluded_from_context(self):
+        self.store.save_exchange("GENERAL", "Failed old question", "")
+        self.store.save_exchange("GENERAL", "Answered old question", "An old answer")
+        self.request("/api/chat", {"project_code": "GENERAL", "prompt": "New question"})
+        context = FakeModelHandler.observed[-1]["messages"][1:]
+        self.assertEqual([message["content"] for message in context],
+                         ["Answered old question", "An old answer", "New question"])
+        self.assertEqual(len(self.request("/api/project/GENERAL")["messages"]), 6)
+
+    def test_saved_document_is_local_reusable_and_separate_from_memory(self):
+        self.request("/api/projects", {"code": "BOOK", "title": "Book"})
+        self.request("/api/projects", {"code": "GAME", "title": "Game"})
+        payload = {"project_code": "BOOK", "name": "Notes.md",
+                   "file_base64": b64encode("Keep the café scene.\n".encode()).decode()}
+        saved = self.request("/api/sources", payload)
+        self.assertEqual(self.request("/api/sources", payload)["id"], saved["id"])
+        self.assertEqual(self.request("/api/project/BOOK")["sources"], [saved])
+        self.assertNotIn("body", saved)
+        self.assertEqual(self.request("/api/project/GAME")["sources"], [])
+        self.request(f"/api/project/GAME/source/{saved['id']}", expected=404)
+        path = f"/api/project/BOOK/source/{saved['id']}"
+        source = self.request(path)
+        self.assertEqual(source["body"], "Keep the café scene.\n")
+        self.assertEqual(Store(self.store.path).source("BOOK", str(saved["id"])), source)
+        self.assertEqual(self.request("/api/project/BOOK")["ledger"], [])
+        self.assertEqual(FakeModelHandler.observed, [])
+        self.request("/api/chat", {"project_code": "BOOK", "prompt": "What should I keep?"})
+        self.assertNotIn("café", json.dumps(FakeModelHandler.observed[-1], ensure_ascii=False))
+        self.request("/api/ledger", {"project_code": "BOOK", "status": "accepted",
+                                     "body": source["body"], "source": "Notes.md"})
+        self.request("/api/chat", {"project_code": "BOOK", "prompt": "What was accepted?"})
+        self.assertIn("Keep the café scene.", FakeModelHandler.observed[-1]["messages"][0]["content"])
+        book = next(project for project in self.request("/api/export")["projects"] if project["code"] == "BOOK")
+        self.assertEqual(book["sources"], [source])
+
+    def test_word_text_import_and_invalid_upload(self):
+        document = BytesIO()
+        with ZipFile(document, "w") as archive:
+            archive.writestr("word/document.xml", '''<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body><w:p><w:r><w:t>First</w:t><w:tab/><w:t>line</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Table text</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body>
+                </w:document>''')
+        payload = {"project_code": "GENERAL", "name": "Book.docx",
+                   "file_base64": b64encode(document.getvalue()).decode()}
+        self.request("/api/sources", payload, token="wrong", expected=403)
+        self.request("/api/sources", {**payload, "file_base64": "broken!"}, expected=400)
+        self.request("/api/sources", {**payload, "file_base64": b64encode(b"not Word").decode()}, expected=400)
+        self.request("/api/sources", {**payload, "name": "../Book.docx"}, expected=400)
+        self.assertEqual(self.request("/api/project/GENERAL")["sources"], [])
+        saved = self.request("/api/sources", payload)
+        self.assertEqual(self.request(f"/api/project/GENERAL/source/{saved['id']}")["body"],
+                         "First\tline\nTable text")
 
     def test_export_contains_local_project_records_and_messages(self):
         self.store.create_project("LYRICS", "Lyrics")

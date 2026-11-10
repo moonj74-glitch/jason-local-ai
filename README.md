@@ -2,7 +2,7 @@
 
 An early, inspectable Windows-first local AI application for Jason Moon.
 
-**Current status:** v0.1.0 foundation. The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
+**Current status:** v0.1.2. The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
 
 ## What it already does
 
@@ -10,7 +10,7 @@ An early, inspectable Windows-first local AI application for Jason Moon.
 - Isolated project conversations and editable instructions.
 - A project ledger with `proposed`, `accepted`, `held`, and `superseded` statuses.
 - Only accepted decisions and holds are included in model instructions; proposed and superseded entries remain visible for inspection.
-- Manual source excerpts for grounded questions, without automatic file access.
+- User-selected Word, plain-text, and Markdown files saved as project sources, with explicit excerpts for grounded questions.
 - Portable JSON export, stored local chat history, and no cloud fallback.
 - Loopback-only app and model connections, token-protected writes, and no external frontend assets.
 
@@ -26,6 +26,12 @@ Use the following official/identified project pages, and verify the filename bef
 **Disk:** Plan around 10–20 GB of free working space for one model, runtime files, and local data as a cautious allowance. A custom data folder may be set with `LAI_DATA_DIR`; do not assume `L:` is ready until its remapping and free space have been verified.
 
 ## Start the app on Jason's Windows laptop
+
+For the verified `Desktop\LOCAL AI` folder layout, close any existing LAI app and model-server windows once, then double-click **Start Jason Local AI.cmd** in the extracted app folder. It starts both local services and opens `http://127.0.0.1:8765/` when the model is ready. Leave its single status window open while you use the app. Press Ctrl+C there to stop the session. In the chat box, Enter sends and Shift+Enter inserts a new line.
+
+This launcher uses the RTX 4070 as `CUDA0` and runs Qwen in direct-answer mode. It expects the extracted CUDA build with its runtime DLLs in `Desktop\LOCAL AI\llama-…-bin-win-cuda-…-x64` and `Qwen3.5-4B-Q4_K_M.gguf` alongside that folder. Set `LAI_RUNTIME_DIR` to use another root, or `LAI_SERVER_EXE` and `LAI_MODEL_FILE` for individual paths. The existing launchers below support manual startup and other model backends.
+
+### Manual startup
 
 1. Obtain the GitHub source folder and download the two model-runtime items above to a chosen local drive.
 2. Double-click `start-model.cmd` and paste the full paths to `llama-server.exe` and the `.gguf` model when asked. Keep the matching CUDA DLLs beside the executable if that release requires them. The equivalent direct command is:
@@ -59,6 +65,16 @@ py -3 -m local_ai
 
 Choose your actual drive and folder. No folder in this repository contains personal data by default. If `LAI_DATA_DIR` is unset, Windows uses `%LOCALAPPDATA%\JasonLocalAI`. Avoid cloud-synced folders unless you deliberately want that separate synchronization.
 
+### Use documents and memory
+
+1. Select a project. Open **Sources and excerpts**, choose a `.docx`, `.txt`, or `.md` file, and click **Save file to this project**.
+2. Select the saved source and click **Open selected source**. Highlight a passage and choose **Add to chat** to include it in the next message. A short source can be used in full. Once you send the message, the selected excerpt is stored with the local chat.
+3. Choose **Draft memory note** to prepare a ledger entry with the filename and source ID. Review the text and status, then click **Add record**. Accepted decisions and holds are included in future messages for that project. Uploading a document alone does not add anything to model context or approve a decision.
+
+Files are read one at a time, up to 8 MiB and 1,000,000 extracted characters. Chat excerpts and memory drafts are limited to 4,000 characters each. Word import saves document-body text, including table text, without page layout, images, comments, or tracked-change review data. The original file remains separate. Plain-text and Markdown input supports UTF-8 and UTF-16 with a byte-order mark.
+
+To move to another computer, stop LAI and copy `local-ai.sqlite3` from the old data folder to the data folder on the new computer. This carries your projects, instructions, notes, chats, and saved source text. Copy your original files separately if you want those too. Install the app and a compatible local model runtime on the new computer before launching it.
+
 ## Run automated tests in the source folder
 
 ```cmd
@@ -73,7 +89,7 @@ The tests use a fake local model endpoint; **they do not benchmark the RTX 4070 
 - The data model currently records entries by addition. It has no reviewed correction/acceptance workflow or provenance verification yet; do not treat a typed source as independently verified.
 - Historical chats are retained per project. The last eight messages are supplied as context, and lengthy histories require later retrieval work.
 - Pasted source text is provided for the model to reason about, but citation verification is not implemented. A citation in a generated answer is **not yet mechanically checked**.
-- There is no document ingestion, LoRA training, agent command execution, automatic tools, speech, image, or video implementation in v0.1.
+- Document import is manual. There is no automatic indexing, LoRA training, agent command execution, automatic tools, speech, image, or video implementation.
 - The interface is for a single trusted local computer. Loopback binding does not provide user authentication against another local process.
 - JSON export is a manual backup/export format, with no importer in v0.1. Keep the original SQLite database and your separate source files when moving computers.
 - No desktop installer is provided. No permanent Windows system settings, firewall rules, automatic updates, or downloads are changed by this code.

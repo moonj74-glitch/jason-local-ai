@@ -9,6 +9,7 @@ import sys
 from urllib.parse import urlsplit
 
 from . import __version__
+from .documents import MAX_FILE_BYTES, MAX_SOURCE_REQUEST_BYTES, read_source
 from .model import LocalModel, ModelUnavailable, build_context
 from .storage import Store
 
@@ -75,7 +76,8 @@ def make_server(store: Store, model: LocalModel, port: int = 8765) -> ThreadingH
                 filename, content_type = FILES[route]
                 self.send_bytes(200, (WEB_DIR / filename).read_bytes(), content_type)
             elif route == "/api/bootstrap":
-                self.send_json(200, {"version": __version__, "csrf_token": token, "local_model": model.base, "projects": store.projects()})
+                self.send_json(200, {"version": __version__, "csrf_token": token, "local_model": model.base,
+                                     "projects": store.projects(), "source_max_bytes": MAX_FILE_BYTES})
             elif route == "/api/export":
                 payload = json.dumps(store.export(), ensure_ascii=False, indent=2).encode("utf-8")
                 self.send_response(200)
@@ -86,10 +88,15 @@ def make_server(store: Store, model: LocalModel, port: int = 8765) -> ThreadingH
             elif route == "/api/projects":
                 self.send_json(200, store.projects())
             elif route.startswith("/api/project/"):
-                code = route.removeprefix("/api/project/")
+                code, separator, source_id = route.removeprefix("/api/project/").partition("/source/")
+                if separator:
+                    source = store.source(code, source_id)
+                    self.send_json(200 if source else 404, source or {"error": "Source not found in this project."})
+                    return
                 project = store.project(code)
                 if project:
-                    self.send_json(200, {"project": project, "ledger": store.entries(code), "messages": store.messages(code)})
+                    self.send_json(200, {"project": project, "ledger": store.entries(code),
+                                         "messages": store.messages(code), "sources": store.sources(code)})
                 else:
                     self.send_json(404, {"error": "Unknown project."})
             else:
@@ -106,13 +113,14 @@ def make_server(store: Store, model: LocalModel, port: int = 8765) -> ThreadingH
                 self.send_json(415, {"error": "JSON requests only."})
                 return
             try:
+                route = urlsplit(self.path).path
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 30000:
-                    raise ValueError("Request must contain at most 30 KB of JSON.")
+                if not 0 < size <= (MAX_SOURCE_REQUEST_BYTES if route == "/api/sources" else 30000):
+                    raise ValueError("Choose a nonempty file up to 8 MiB." if route == "/api/sources"
+                                     else "Request must contain at most 30 KB of JSON.")
                 payload = json.loads(self.rfile.read(size))
                 if not isinstance(payload, dict):
                     raise ValueError("JSON object required.")
-                route = urlsplit(self.path).path
                 code = payload.get("project_code", "")
                 if route == "/api/projects":
                     result = store.create_project(payload.get("code", ""), payload.get("title", ""))
@@ -120,6 +128,12 @@ def make_server(store: Store, model: LocalModel, port: int = 8765) -> ThreadingH
                     result = store.update_instructions(code, payload.get("instructions", ""))
                 elif route == "/api/ledger":
                     result = store.add_entry(code, payload.get("status", ""), payload.get("body", ""), payload.get("source", ""))
+                elif route == "/api/sources":
+                    if not isinstance(code, str) or not store.project(code):
+                        raise ValueError("Unknown project.")
+                    name = payload.get("name", "")
+                    text = read_source(name, payload.get("file_base64", ""))
+                    result = store.add_source(code, name, text)
                 elif route == "/api/chat":
                     project = store.project(code)
                     if not project:
@@ -143,7 +157,7 @@ def make_server(store: Store, model: LocalModel, port: int = 8765) -> ThreadingH
                 self.send_json(200, result)
             except ModelUnavailable as exc:
                 self.send_json(503, {"error": str(exc)})
-            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            except (ValueError, TypeError) as exc:
                 self.send_json(400, {"error": str(exc)})
 
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)

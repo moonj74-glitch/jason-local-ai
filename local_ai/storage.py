@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 import re
 import sqlite3
@@ -45,6 +46,15 @@ class Store:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_messages_project ON messages(project_code, id);
+                CREATE TABLE IF NOT EXISTS sources (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_code TEXT NOT NULL REFERENCES projects(code),
+                    name TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    text_digest TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(project_code, name, text_digest)
+                );
                 """
             )
             db.execute(
@@ -142,10 +152,43 @@ class Store:
                 [(code, "user", user_text, now()), (code, "assistant", assistant_text, now())],
             )
 
+    def add_source(self, code: str, name: str, body: str) -> dict:
+        digest = sha256(body.encode("utf-8")).hexdigest()
+        with self.connection() as db:
+            db.execute(
+                "INSERT INTO sources(project_code,name,body,text_digest,created_at) VALUES(?,?,?,?,?) "
+                "ON CONFLICT(project_code,name,text_digest) DO NOTHING",
+                (code, name, body, digest, now()),
+            )
+            row = db.execute(
+                "SELECT id,name,created_at,length(body) AS characters FROM sources "
+                "WHERE project_code=? AND name=? AND text_digest=?", (code, name, digest),
+            ).fetchone()
+            return dict(row)
+
+    def sources(self, code: str, include_body: bool = False) -> list[dict]:
+        fields = "id, name, created_at, " + ("body" if include_body else "length(body) AS characters")
+        with self.connection() as db:
+            rows = db.execute(
+                f"SELECT {fields} FROM sources WHERE project_code=? ORDER BY id DESC", (code,),
+            )
+            return [dict(row) for row in rows]
+
+    def source(self, code: str, source_id: str) -> dict | None:
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT id,name,body,created_at FROM sources WHERE project_code=? AND id=?", (code, source_id),
+            ).fetchone()
+            return dict(row) if row else None
+
     def export(self) -> dict:
         projects = self.projects()
         return {
             "format": "jason-local-ai-v1",
             "exported_at": now(),
-            "projects": [{**p, "ledger": self.entries(p["code"]), "messages": self.messages(p["code"])} for p in projects],
+            "projects": [
+                {**p, "ledger": self.entries(p["code"]), "messages": self.messages(p["code"]),
+                 "sources": self.sources(p["code"], include_body=True)}
+                for p in projects
+            ],
         }

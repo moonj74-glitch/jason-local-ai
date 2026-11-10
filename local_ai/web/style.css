@@ -4,3 +4,8 @@
 @media(max-width:940px){.app-shell{grid-template-columns:195px minmax(0,1fr);height:auto;min-height:100dvh}.context-panel{grid-column:2;grid-row:2;border-left:none;border-top:1px solid var(--border)}.main-panel{min-height:80dvh}.sidebar{grid-row:1 / span 2}}
 @media(max-width:650px){.app-shell{display:block}.sidebar{border-right:none;border-bottom:1px solid var(--border);display:block}.brand{padding-bottom:13px}.project-list{flex-direction:row;overflow-x:auto}.project-button{min-width:110px}.sidebar-bottom{display:none}.topbar{flex-wrap:wrap}.conversation{min-height:42vh;padding:17px}.composer{padding:14px}.context-panel{padding:22px}.runtime-status{white-space:normal}.bubble{max-width:98%}}
 
+#evidence-panel[open] { max-height: 42vh; overflow-y: auto; padding: 0 4px 4px; }
+#evidence-panel .secondary-button { margin-top: 6px; }
+#source-dialog { width: min(720px, 94vw); }
+#source-name { overflow-wrap: anywhere; }
+
