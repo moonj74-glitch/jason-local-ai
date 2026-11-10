@@ -28,7 +28,7 @@ Use the following official/identified project pages, and verify the filename bef
 ## Start the app on Jason's Windows laptop
 
 1. Obtain the GitHub source folder and download the two model-runtime items above to a chosen local drive.
-2. Double-click `start-model.cmd` and paste the full paths to `llama-server.exe` and the `.gguf` model when asked. Keep the matching CUDA DLLs beside the executable if that release requires them. The equivalent direct command is:
+2. Double-click `start-model.cmd`. The first time, paste the full paths to `llama-server.exe` and the `.gguf` model when asked; the launcher remembers both, and the model's folder becomes your model folder. After that it starts whichever model you chose in the app (see **Choose or switch models**). Keep the matching CUDA DLLs beside the executable if that release requires them. The equivalent direct command is:
 
    ```powershell
    & 'D:\LocalAI\llama.cpp\llama-server.exe' -m 'D:\LocalAI\models\Qwen3.5-4B-Q4_K_M.gguf' --host 127.0.0.1 --port 8080 --ctx-size 4096 --gpu-layers 99
@@ -47,6 +47,20 @@ Use the following official/identified project pages, and verify the filename bef
 4. Open <http://127.0.0.1:8765> in a browser on the same computer.
 
 The app deliberately refuses remote model URLs. If the local model server is down, a message will fail visibly; it will not call a provider.
+
+### Choose or switch models
+
+1. Put each `.gguf` file in your model folder (the folder of the first model you pasted, or set it in the app under **Model → Model folder**).
+2. In the app's right-hand panel, **Model** shows what is **Running now**, what starts at **Next launch**, and the **Last working** model.
+3. Pick an installed model and select **Use this model on next launch**. Files that cannot be used (vision projectors, unfinished downloads, non-GGUF files, later parts of split models) are listed but disabled, with the reason.
+4. Close the model window, then double-click `start-model.cmd` again. When it says **Ready**, refresh the app. The new name appears under **Running now** and in the status pill, and each reply records which model answered.
+5. **Switch back to …** returns the next launch to the most recent other model that worked (Qwen, the first time). If a chosen model is missing or fails to load, `start-model.cmd` says why and offers the last working model with a single Enter.
+
+The choice is stored in `model-settings.json` beside the SQLite database in your data folder. Switching models never changes projects, documents, instructions or the ledger. If `LAI_MODEL_PATH` is set, the launcher uses that file instead and the app shows a warning. `LAI_LLAMA_SERVER` similarly overrides the saved `llama-server.exe` path.
+
+### Compare models on synthetic prompts
+
+With a model running, double-click `compare-models.cmd`. It sends three synthetic prompts (an ordinary question, a candid adult-relationships question and a source-grounding question) twice each: once bare to llama.cpp and once wrapped in LAI's instructions. It uses no project data and saves a report under `comparisons` in your data folder, with answers, a rough answered/declined label, seconds, tokens per second and GPU memory from `nvidia-smi`. Read the answers; the labels are only a first pass.
 
 ### Place private data on another drive
 

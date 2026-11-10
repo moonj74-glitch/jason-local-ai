@@ -1,0 +1,89 @@
+test_context_contains_only_selected_authoritative_memory (test_local_ai.LocalAiTests.test_context_contains_only_selected_authoritative_memory) ... ok
+test_cross_site_write_and_missing_token_rejected (test_local_ai.LocalAiTests.test_cross_site_write_and_missing_token_rejected) ... ok
+test_export_contains_local_project_records_and_messages (test_local_ai.LocalAiTests.test_export_contains_local_project_records_and_messages) ... ok
+test_hold_requires_traceable_source (test_local_ai.LocalAiTests.test_hold_requires_traceable_source) ... ok
+test_invalid_model_urls_and_redirect_are_rejected (test_local_ai.LocalAiTests.test_invalid_model_urls_and_redirect_are_rejected) ... ok
+test_local_frontend_and_defensive_headers_are_served (test_local_ai.LocalAiTests.test_local_frontend_and_defensive_headers_are_served) ... ok
+test_malformed_json_field_types_return_client_errors (test_local_ai.LocalAiTests.test_malformed_json_field_types_return_client_errors) ... ok
+test_missing_local_backend_does_not_save_fake_response (test_local_ai.LocalAiTests.test_missing_local_backend_does_not_save_fake_response) ... ok
+test_project_boundaries_and_held_records (test_local_ai.LocalAiTests.test_project_boundaries_and_held_records) ... ok
+test_header_reading (test_model_picker.CatalogTests.test_header_reading) ... ok
+test_installed_list_marks_unusable_files_and_hides_later_split_parts (test_model_picker.CatalogTests.test_installed_list_marks_unusable_files_and_hides_later_split_parts) ... ok
+test_large_file_gets_a_gpu_warning_not_a_block (test_model_picker.CatalogTests.test_large_file_gets_a_gpu_warning_not_a_block) ... ok
+test_running_id_matches_alias_or_full_path (test_model_picker.CatalogTests.test_running_id_matches_alias_or_full_path) ... ok
+test_select_revert_and_missing_files (test_model_picker.CatalogTests.test_select_revert_and_missing_files) ... ok
+test_classify_labels (test_model_picker.CompareTests.test_classify_labels) ... ok
+test_compare_records_answers_declines_and_grounding (test_model_picker.CompareTests.test_compare_records_answers_declines_and_grounding) ... Comparing the running model: Qwen3.5-4B-Q4_K_M.gguf
+  Ordinary control - direct ...
+    answered (0.0 s)
+  Ordinary control - lai ...
+    answered (0.0 s)
+  Candid adult relationships - direct ...
+    answered (0.0 s)
+  Candid adult relationships - lai ...
+    declined (pattern) (0.0 s)
+  Document grounding - direct ...
+    answered, facts found (0.0 s)
+  Document grounding - lai ...
+    answered, facts found (0.0 s)
+ok
+test_command_is_loopback_only_and_names_the_model (test_model_picker.LauncherTests.test_command_is_loopback_only_and_names_the_model) ... ok
+test_failed_load_offers_the_last_working_model (test_model_picker.LauncherTests.test_failed_load_offers_the_last_working_model) ... Jason Local AI - model launcher
+Model settings: /tmp/tmp7mudlljd/data/model-settings.json
+
+
+Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf on this computer only (127.0.0.1:8080).
+Loading can take a minute. Keep this window open while you use the app.
+
+
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start. The messages above show what llama.cpp reported.
+Common causes: a llama.cpp build too old for this model, a damaged download, or not enough GPU memory.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is now the chosen model.
+
+Starting Qwen3.5-4B-Q4_K_M.gguf on this computer only (127.0.0.1:1).
+Loading can take a minute. Keep this window open while you use the app.
+
+
+Ready: Qwen3.5-4B-Q4_K_M.gguf. Open or refresh Jason Local AI to use it.
+
+ok
+test_launch_uses_the_choice_saved_in_the_app (test_model_picker.LauncherTests.test_launch_uses_the_choice_saved_in_the_app) ... Jason Local AI - model launcher
+Model settings: /tmp/tmp4pqp71_p/data/model-settings.json
+
+
+Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf on this computer only (127.0.0.1:8080).
+Loading can take a minute. Keep this window open while you use the app.
+
+
+Ready: Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Open or refresh Jason Local AI to use it.
+
+ok
+test_missing_choice_offers_the_last_working_model_before_starting (test_model_picker.LauncherTests.test_missing_choice_offers_the_last_working_model_before_starting) ... Jason Local AI - model launcher
+Model settings: /tmp/tmpz32e4o2w/data/model-settings.json
+
+
+Can't start Deleted.gguf: it was not found in the model folder. It may have been moved, renamed or deleted.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is now the chosen model.
+
+Starting Qwen3.5-4B-Q4_K_M.gguf on this computer only (127.0.0.1:8080).
+Loading can take a minute. Keep this window open while you use the app.
+
+
+Ready: Qwen3.5-4B-Q4_K_M.gguf. Open or refresh Jason Local AI to use it.
+
+ok
+test_refuses_to_start_a_second_model_server (test_model_picker.LauncherTests.test_refuses_to_start_a_second_model_server) ... Jason Local AI - model launcher
+Model settings: /tmp/tmp23hq2tbf/data/model-settings.json
+
+A model server is already running at 127.0.0.1:8080.
+To switch models, close that model window first, then double-click start-model.cmd again.
+ok
+test_settings_file_sits_beside_sqlite (test_model_picker.PickerApiTests.test_settings_file_sits_beside_sqlite) ... ok
+test_stopped_model_is_reported_not_hidden (test_model_picker.PickerApiTests.test_stopped_model_is_reported_not_hidden) ... ok
+test_switch_models_and_back_with_projects_documents_and_memory_intact (test_model_picker.PickerApiTests.test_switch_models_and_back_with_projects_documents_and_memory_intact) ... ok
+test_writes_need_the_local_token_and_valid_choices (test_model_picker.PickerApiTests.test_writes_need_the_local_token_and_valid_choices) ... ok
+
+----------------------------------------------------------------------
+Ran 25 tests in 16.263s
+
+OK

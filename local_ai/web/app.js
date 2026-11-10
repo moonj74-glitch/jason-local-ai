@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const state = { token: "", projects: [], current: "GENERAL", busy: false };
+const state = { token: "", projects: [], current: "GENERAL", busy: false, models: null };
 
 async function api(path, body) {
   const options = { cache: "no-store", headers: {} };
@@ -126,13 +126,15 @@ $("chat-form").addEventListener("submit", async (event) => {
   $("error").hidden = true;
   const currentCode = state.current;
   try {
-    await api("/api/chat", { project_code: currentCode, prompt, evidence: $("evidence-text").value });
+    const reply = await api("/api/chat", { project_code: currentCode, prompt, evidence: $("evidence-text").value });
     await selectProjectAfterChat(currentCode);
-    status("Local model responded", "ok");
+    status(`Replied: ${(reply.model || "local model").split("/").pop()}`, "ok");
+    refreshModels();
   } catch (error) {
     $("error").textContent = error.message;
     $("error").hidden = false;
     status("Local model unavailable", "error");
+    refreshModels();
   } finally {
     state.busy = false;
     $("send").disabled = false;
@@ -174,6 +176,108 @@ $("ledger-form").addEventListener("submit", async (event) => {
   } catch (error) { note(error.message, true); }
 });
 
+function sizeText(bytes) {
+  return bytes ? `${(bytes / 1e9).toFixed(2)} GB` : "";
+}
+
+function modelNote(text, isError = false) {
+  $("model-note").textContent = text;
+  $("model-note").style.color = isError ? "var(--danger)" : "var(--green)";
+}
+
+function renderModels(info) {
+  state.models = info;
+  const running = info.running || {};
+  const runningName = running.ok ? (running.label || running.id) : "";
+  $("model-running").textContent = runningName || "No model responding";
+  $("model-running").className = running.ok ? "running" : "not-running";
+  if (running.ok) status(`Running: ${runningName}`, "ok");
+  else status("Local model not responding", "error");
+
+  const next = info.next;
+  let nextText = next ? next.label : "Not chosen yet";
+  if (next && info.next_differs) nextText += " (takes effect next launch)";
+  else if (next && running.ok) nextText += " (same as running)";
+  $("model-next").textContent = nextText;
+  $("model-last").textContent = info.last_working ? info.last_working.split("/").pop() : "None recorded yet";
+
+  const alerts = [];
+  if (info.override_path) alerts.push(`LAI_MODEL_PATH is set, so the launcher uses ${info.override_path} and ignores this choice.`);
+  if (next && next.problem) alerts.push(`The model chosen for next launch, ${next.label}, ${next.problem}`);
+  const launch = info.last_launch;
+  if (launch && launch.status === "failed") alerts.push(`${launch.model.split("/").pop()} did not start at the last launch (${launch.at}).`);
+  if (!running.ok && running.error) alerts.push(running.error);
+  $("model-alert").textContent = alerts.join(" ");
+  $("model-alert").hidden = !alerts.length;
+
+  $("model-revert").hidden = !info.revert_to;
+  if (info.revert_to) $("model-revert").textContent = `Switch back to ${info.revert_to.split("/").pop()}`;
+
+  const select = $("model-choice");
+  select.replaceChildren();
+  if (!info.installed.length) {
+    const option = document.createElement("option");
+    option.textContent = info.model_dir ? "No .gguf files found in the model folder" : "Set your model folder below";
+    option.value = "";
+    select.append(option);
+  }
+  for (const item of info.installed) {
+    const option = document.createElement("option");
+    option.value = item.file;
+    let label = `${item.label}${item.size_bytes ? ` · ${sizeText(item.size_bytes)}` : ""}`;
+    if (item.file === running.file) label += " · running";
+    if (item.problem) { label += " · cannot be used"; option.disabled = true; }
+    option.textContent = label;
+    select.append(option);
+  }
+  const preferred = (next && next.file) || running.file;
+  if (preferred && info.installed.some((item) => item.file === preferred)) select.value = preferred;
+  $("model-folder").value = info.model_dir || "";
+  describeChoice();
+}
+
+function describeChoice() {
+  const info = state.models;
+  const item = info && info.installed.find((entry) => entry.file === $("model-choice").value);
+  if (!item) { $("model-detail").textContent = ""; $("model-save").disabled = true; return; }
+  const parts = [];
+  if (item.model_name) parts.push(item.model_name);
+  if (item.architecture) parts.push(`architecture: ${item.architecture}`);
+  if (item.problem) parts.push(`Cannot be used: it ${item.problem}`);
+  if (item.warning) parts.push(`Note: it ${item.warning}`);
+  $("model-detail").textContent = parts.join(" · ");
+  $("model-save").disabled = Boolean(item.problem) || (info.next && info.next.file === item.file);
+}
+
+async function refreshModels() {
+  try { renderModels(await api("/api/models")); }
+  catch (error) { modelNote(error.message, true); }
+}
+
+$("model-choice").addEventListener("change", describeChoice);
+$("model-save").addEventListener("click", async () => {
+  try {
+    const info = await api("/api/models/select", { file: $("model-choice").value });
+    renderModels(info);
+    modelNote(info.next_differs
+      ? `Saved. ${info.next.label} will start the next time you double-click start-model.cmd.`
+      : `Saved. ${info.next.label} is already running.`);
+  } catch (error) { modelNote(error.message, true); }
+});
+$("model-revert").addEventListener("click", async () => {
+  try {
+    const info = await api("/api/models/revert", {});
+    renderModels(info);
+    modelNote(`Saved. ${info.next.label} will start the next time you double-click start-model.cmd.`);
+  } catch (error) { modelNote(error.message, true); }
+});
+$("model-folder-save").addEventListener("click", async () => {
+  try {
+    renderModels(await api("/api/models/folder", { model_dir: $("model-folder").value }));
+    modelNote("Model folder saved and rescanned.");
+  } catch (error) { modelNote(error.message, true); }
+});
+
 $("new-project").addEventListener("click", () => { $("dialog-error").hidden = true; $("project-dialog").showModal(); });
 $("cancel-project").addEventListener("click", () => $("project-dialog").close());
 $("project-form").addEventListener("submit", async (event) => {
@@ -194,6 +298,7 @@ $("project-form").addEventListener("submit", async (event) => {
     state.projects = bootstrap.projects;
     $("model-address").textContent = `Local model server: ${bootstrap.local_model}`;
     await selectProject("GENERAL");
+    await refreshModels();
   } catch (error) {
     $("error").textContent = `Could not initialize local app: ${error.message}`;
     $("error").hidden = false;

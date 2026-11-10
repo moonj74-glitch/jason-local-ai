@@ -1,28 +1,19 @@
 @echo off
 setlocal
-echo Jason Local AI - start a downloaded llama.cpp model
+cd /d "%~dp0"
+echo Jason Local AI - start the chosen local model
 echo.
-echo Paste each full Windows file path and press Enter.
+echo The first time, paste the full path to llama-server.exe and to a .gguf model.
+echo After that, choose models in the app under Model, then double-click this file again.
 echo Do not use a model or program stored in a cloud-synced folder.
 echo.
-set /p "LAI_SERVER=Full path to llama-server.exe: "
-set /p "LAI_MODEL=Full path to the Qwen3.5-4B Q4_K_M .gguf file: "
-set "LAI_SERVER=%LAI_SERVER:"=%"
-set "LAI_MODEL=%LAI_MODEL:"=%"
-if not exist "%LAI_SERVER%" (
-  echo Could not find llama-server.exe at that path.
+where py >nul 2>nul
+if errorlevel 1 (
+  echo Python launcher not found. See README.md for the official Python download.
   pause
   exit /b 1
 )
-if not exist "%LAI_MODEL%" (
-  echo Could not find the model at that path.
-  pause
-  exit /b 1
-)
+py -3 -m local_ai.launcher
 echo.
-echo Starting the model on this computer only, port 8080.
-"%LAI_SERVER%" --model "%LAI_MODEL%" --host 127.0.0.1 --port 8080 --ctx-size 4096 --gpu-layers 99
-echo.
-echo The model server stopped. Check errors above if it did not load.
+echo The model server stopped. Check messages above if it did not load.
 pause
-

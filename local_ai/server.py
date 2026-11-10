@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from . import __version__
 from .model import LocalModel, ModelUnavailable, build_context
+from .models import SETTINGS_FILE, ModelCatalog, ModelChoiceError
 from .storage import Store
 
 
@@ -30,8 +31,15 @@ def default_data_dir() -> Path:
     return Path.home() / ".local" / "share" / "jason-local-ai"
 
 
-def make_server(store: Store, model: LocalModel, port: int = 8765) -> ThreadingHTTPServer:
+def model_status(catalog: ModelCatalog, model: LocalModel) -> dict:
+    return catalog.status(model.describe(), os.getenv("LAI_MODEL_PATH", "").strip())
+
+
+def make_server(store: Store, model: LocalModel, port: int = 8765,
+                catalog: ModelCatalog | None = None) -> ThreadingHTTPServer:
     token = secrets.token_urlsafe(32)
+    # The model choice is kept beside the SQLite database, never inside it.
+    catalog = catalog or ModelCatalog(store.path.parent / SETTINGS_FILE)
     class Handler(BaseHTTPRequestHandler):
         server_version = "JasonLocalAI/" + __version__
 
@@ -83,6 +91,8 @@ def make_server(store: Store, model: LocalModel, port: int = 8765) -> ThreadingH
                 self.send_header("Content-Disposition", 'attachment; filename="LAI APPv1 - Local Data Export.json"')
                 self.end_headers()
                 self.wfile.write(payload)
+            elif route == "/api/models":
+                self.send_json(200, model_status(catalog, model))
             elif route == "/api/projects":
                 self.send_json(200, store.projects())
             elif route.startswith("/api/project/"):
@@ -136,14 +146,25 @@ def make_server(store: Store, model: LocalModel, port: int = 8765) -> ThreadingH
                     context = build_context(project, store.entries(code, ("accepted", "held")), store.messages(code, 8), prompt, evidence)
                     response = model.chat(context)
                     store.save_exchange(code, source_message, response)
-                    result = {"answer": response}
+                    replied_with = catalog.match_running(model.last_model_id)
+                    catalog.mark_working(replied_with)
+                    result = {"answer": response, "model": replied_with or model.last_model_id}
+                elif route == "/api/models/select":
+                    catalog.select(payload.get("file", ""))
+                    result = model_status(catalog, model)
+                elif route == "/api/models/revert":
+                    catalog.revert()
+                    result = model_status(catalog, model)
+                elif route == "/api/models/folder":
+                    catalog.set_model_dir(payload.get("model_dir", ""))
+                    result = model_status(catalog, model)
                 else:
                     self.send_json(404, {"error": "Unknown endpoint."})
                     return
                 self.send_json(200, result)
             except ModelUnavailable as exc:
                 self.send_json(503, {"error": str(exc)})
-            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            except (ModelChoiceError, ValueError, TypeError, json.JSONDecodeError) as exc:
                 self.send_json(400, {"error": str(exc)})
 
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)

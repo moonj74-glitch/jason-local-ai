@@ -33,8 +33,9 @@ class LocalModel:
         # pass through a configured corporate or cloud proxy.
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         self.explicit_model = os.getenv("LAI_MODEL_ID", "").strip()
+        self.last_model_id = ""
 
-    def _json_request(self, route: str, body: dict | None = None) -> dict:
+    def _json_request(self, route: str, body: dict | None = None, timeout: float | None = None) -> dict:
         method = "POST" if body is not None else "GET"
         payload = json.dumps(body).encode("utf-8") if body is not None else None
         request = urllib.request.Request(
@@ -44,7 +45,7 @@ class LocalModel:
             headers={"Content-Type": "application/json", "Accept": "application/json"},
         )
         try:
-            with self.opener.open(request, timeout=self.timeout) as response:
+            with self.opener.open(request, timeout=timeout or self.timeout) as response:
                 raw = response.read(2_000_001)
                 if len(raw) > 2_000_000:
                     raise ModelUnavailable("Local model response was unexpectedly large.")
@@ -60,10 +61,10 @@ class LocalModel:
                 "Start the downloaded llama.cpp server. No cloud fallback was used."
             ) from exc
 
-    def model_id(self) -> str:
+    def model_id(self, timeout: float | None = None) -> str:
         if self.explicit_model:
             return self.explicit_model
-        result = self._json_request("/v1/models")
+        result = self._json_request("/v1/models", timeout=timeout)
         models = result.get("data")
         if not isinstance(models, list) or not models or not isinstance(models[0], dict):
             raise ModelUnavailable("The local server has no loaded model.")
@@ -72,9 +73,22 @@ class LocalModel:
             raise ModelUnavailable("The local server did not identify its model.")
         return model_id
 
+    def describe(self, timeout: float = 3) -> dict:
+        """Which model the local server reports right now, without waiting long."""
+        try:
+            running = self._json_request("/v1/models", timeout=timeout)
+            models = running.get("data")
+            model_id = models[0].get("id") if isinstance(models, list) and models and isinstance(models[0], dict) else ""
+            if not isinstance(model_id, str) or not model_id:
+                return {"ok": False, "id": "", "error": "The local model server is running but reports no loaded model."}
+            return {"ok": True, "id": model_id, "error": ""}
+        except ModelUnavailable as exc:
+            return {"ok": False, "id": "", "error": str(exc)}
+
     def chat(self, messages: list[dict]) -> str:
+        model_id = self.model_id()
         result = self._json_request("/v1/chat/completions", {
-            "model": self.model_id(),
+            "model": model_id,
             "messages": messages,
             "stream": False,
             "max_tokens": 512,
@@ -86,6 +100,7 @@ class LocalModel:
             raise ModelUnavailable("The local server returned no chat completion.") from exc
         if not isinstance(text, str):
             raise ModelUnavailable("The local server returned a non-text answer.")
+        self.last_model_id = model_id
         return text.strip()
 
 
