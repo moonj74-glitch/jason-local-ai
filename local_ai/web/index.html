@@ -53,6 +53,27 @@
 
     <aside class="context-panel" aria-label="Project memory and rules">
       <div class="context-heading"><span class="eyebrow">PROJECT SETTINGS</span><h2>Rules & memory</h2><p>These are your editable records. The model cannot change them itself.</p></div>
+      <section class="context-section model-section" aria-labelledby="model-heading">
+        <h3 id="model-heading">Model</h3>
+        <dl class="model-facts">
+          <dt>Running now</dt><dd id="model-running">Checking…</dd>
+          <dt>Next launch</dt><dd id="model-next">Not chosen yet</dd>
+          <dt>Last working</dt><dd id="model-last">None recorded yet</dd>
+        </dl>
+        <p id="model-alert" class="model-alert" role="alert" hidden></p>
+        <label for="model-choice">Installed models in your model folder</label>
+        <select id="model-choice"></select>
+        <p id="model-detail" class="helper"></p>
+        <button type="button" class="secondary-button" id="model-save">Use this model on next launch</button>
+        <button type="button" class="secondary-button" id="model-revert" hidden>Switch back to last working model</button>
+        <p class="helper" id="model-howto">Your choice takes effect at the next start: press Ctrl+C in the Jason Local AI window (or close it), then double-click <strong>Start Jason Local AI.cmd</strong>. Projects, documents and memory are not changed.</p>
+        <details class="model-folder"><summary>Model folder</summary>
+          <label for="model-folder">Folder that holds your .gguf files</label>
+          <input id="model-folder" maxlength="1000" placeholder="Example: D:\LocalAI\models">
+          <button type="button" class="secondary-button" id="model-folder-save">Save folder and rescan</button>
+        </details>
+        <p id="model-note" class="notice" role="status"></p>
+      </section>
       <section class="context-section"><h3>Project instructions</h3><label for="instructions">How should the assistant work in this project?</label><textarea id="instructions" rows="5" maxlength="12000" placeholder="Voice, scope, evidence rules, protected work…"></textarea><button type="button" class="secondary-button" id="save-instructions">Save instructions</button></section>
       <section class="context-section memory-section"><h3>Decision ledger</h3><p class="helper">Accepted decisions and holds guide the assistant. Proposals stay separate.</p>
         <form id="ledger-form">

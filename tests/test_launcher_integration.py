@@ -1,0 +1,443 @@
+"""The integrated one-click launcher (Start Jason Local AI.cmd) and disposable-data recovery.
+
+A fake llama-server replaces the real runtime: subprocess.Popen is replaced by a
+fake process, and a loopback HTTP server plays the model. Nothing here touches a
+GPU, a real model or Jason's data.
+"""
+
+from base64 import b64encode
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import sqlite3
+import tempfile
+import threading
+import unittest
+from unittest import mock
+import urllib.error
+import urllib.request
+from zipfile import ZipFile
+
+from local_ai import launcher
+from local_ai.model import LocalModel
+from local_ai.models import SETTINGS_FILE, ModelCatalog
+from local_ai.server import make_server
+from local_ai.storage import Store
+from test_model_picker import OTHER, QWEN, write_gguf
+
+
+class FakeLlama(BaseHTTPRequestHandler):
+    alias = ""
+    redirect_health = False
+    completion = None
+    redirect_target = ""
+
+    def log_message(self, *_args):
+        pass
+
+    def do_GET(self):
+        if self.path == "/health" and FakeLlama.redirect_health:
+            self.send_response(302)
+            self.send_header("Location", FakeLlama.redirect_target + "/health")
+            self.end_headers()
+        elif self.path == "/health":
+            self.reply({"status": "ok"})
+        else:
+            self.reply({"data": [{"id": FakeLlama.alias}]})
+
+    def do_POST(self):
+        json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        choice = FakeLlama.completion or {"message": {"content": f"Reply from {FakeLlama.alias}."}, "finish_reason": "stop"}
+        self.reply({"choices": [choice]})
+
+    def reply(self, data):
+        raw = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+class RedirectTarget(BaseHTTPRequestHandler):
+    hits = 0
+
+    def log_message(self, *_args):
+        pass
+
+    def do_GET(self):
+        RedirectTarget.hits += 1
+        raw = b'{"status": "ok"}'
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+class FakeProcess:
+    """Plays llama-server: 'ready' loads, 'exit' crashes on load, 'redirect' never reports ready."""
+    live = 0
+    max_live = 0
+
+    def __init__(self, command, behaviour, cwd):
+        self.command, self.cwd = command, cwd
+        self.returncode = None
+        self.terminated = False
+        FakeLlama.alias = command[command.index("--alias") + 1]
+        FakeLlama.redirect_health = behaviour == "redirect"
+        if behaviour == "exit":
+            self.returncode = 1
+        else:
+            FakeProcess.live += 1
+            FakeProcess.max_live = max(FakeProcess.max_live, FakeProcess.live)
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        if self.returncode is None:
+            self.terminated = True
+            self.returncode = 0
+            FakeProcess.live -= 1
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def kill(self):
+        self.terminate()
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def docx_bytes(text: str) -> bytes:
+    document = BytesIO()
+    with ZipFile(document, "w") as archive:
+        archive.writestr("word/document.xml",
+                         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                         f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>")
+    return document.getvalue()
+
+
+class Client:
+    def __init__(self, base: str):
+        self.base = base
+        self.token = self.call("/api/bootstrap")["csrf_token"]
+
+    def call(self, path, body=None, expected=200, test=None):
+        request = urllib.request.Request(self.base + path, method="POST" if body is not None else "GET")
+        if body is not None:
+            request.data = json.dumps(body).encode()
+            request.add_header("Content-Type", "application/json")
+            request.add_header("X-LAI-Token", self.token)
+        try:
+            response = urllib.request.urlopen(request, timeout=5)
+        except urllib.error.HTTPError as exc:
+            response = exc
+        with response:
+            if response.status != expected:
+                raise AssertionError(f"{path}: expected {expected}, got {response.status}: {response.read()[:300]!r}")
+            return json.loads(response.read())
+
+
+class LauncherIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.runtime = self.root / "LOCAL AI"
+        self.exe = self.runtime / "llama-b9999-bin-win-cuda-12.4-x64" / "llama-server.exe"
+        self.exe.parent.mkdir(parents=True)
+        self.exe.write_bytes(b"fake")
+        write_gguf(self.runtime / QWEN, "qwen35", "Qwen3.5 4B")
+        write_gguf(self.runtime / OTHER, "mistral3", "Ministral 3 8B")
+        self.data = self.root / "data"
+        self.opened = []
+        patches = [
+            mock.patch.dict(os.environ, {"LAI_DATA_DIR": str(self.data), "LAI_RUNTIME_DIR": str(self.runtime)}),
+            mock.patch.object(launcher, "port_in_use", return_value=False),
+            mock.patch.object(launcher.webbrowser, "open", side_effect=self.opened.append),
+            mock.patch("builtins.input", return_value=""),
+            mock.patch.object(launcher, "READY_SECONDS", 1),
+            mock.patch.object(launcher, "serve", side_effect=self.serve),
+            mock.patch.object(launcher.subprocess, "Popen", side_effect=self.popen),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        for name in ("LAI_SERVER_EXE", "LAI_MODEL_FILE"):
+            os.environ.pop(name, None)
+        FakeLlama.alias, FakeLlama.redirect_health, FakeLlama.completion = "", False, None
+        FakeProcess.live = FakeProcess.max_live = 0
+        self.llama = ThreadingHTTPServer(("127.0.0.1", 0), FakeLlama)
+        threading.Thread(target=self.llama.serve_forever, daemon=True).start()
+        self.addCleanup(self.llama.server_close)
+        self.addCleanup(self.llama.shutdown)
+        for name, value in (("MODEL_PORT", self.llama.server_port), ("APP_PORT", free_port())):
+            self.addCleanup(setattr, launcher, name, getattr(launcher, name))
+            setattr(launcher, name, value)
+        self.behaviour = {}
+        self.processes = []
+        self.during_serve = None
+        self.catalog = ModelCatalog(self.data / SETTINGS_FILE, self.runtime)
+
+    def popen(self, command, cwd=None):
+        alias = command[command.index("--alias") + 1]
+        process = FakeProcess(command, self.behaviour.get(alias, "ready"), cwd)
+        self.processes.append(process)
+        return process
+
+    def serve(self, app):
+        thread = threading.Thread(target=app.serve_forever, daemon=True)
+        thread.start()
+        try:
+            if self.during_serve:
+                self.during_serve(Client(f"http://127.0.0.1:{launcher.APP_PORT}"))
+        finally:
+            app.shutdown()
+            thread.join(5)
+
+    def launch(self, during=None) -> int:
+        self.during_serve = during
+        return launcher.main()
+
+    def launched(self) -> list[str]:
+        return [p.command[p.command.index("--alias") + 1] for p in self.processes]
+
+    def test_one_click_start_keeps_appv3_flags_and_shows_the_running_name(self):
+        seen = {}
+
+        def during(client):
+            seen["models"] = client.call("/api/models")
+            seen["reply"] = client.call("/api/chat", {"project_code": "GENERAL", "prompt": "Hello"})
+
+        self.assertEqual(self.launch(during), 0)
+        command = self.processes[0].command
+        self.assertEqual(command[0], str(self.exe.resolve()))
+        self.assertEqual(self.processes[0].cwd, self.exe.resolve().parent)
+        for flag, value in (("--model", str(self.runtime / QWEN)), ("--host", "127.0.0.1"), ("--ctx-size", "4096"),
+                            ("--device", "CUDA0"), ("--gpu-layers", "99"), ("--reasoning", "off"), ("--alias", QWEN)):
+            self.assertEqual(command[command.index(flag) + 1], value, flag)
+        self.assertEqual(self.opened, [f"http://127.0.0.1:{launcher.APP_PORT}/"])
+        self.assertEqual(seen["models"]["running"]["label"], QWEN)
+        self.assertEqual(seen["models"]["next"]["file"], QWEN)
+        self.assertEqual(seen["reply"], {"answer": f"Reply from {QWEN}.", "model": QWEN})
+        self.assertTrue(self.processes[0].terminated, "the model must stop when the app stops")
+        self.assertEqual(FakeProcess.live, 0)
+        self.assertEqual(self.catalog.load()["last_launch"]["status"], "ready")
+
+    def test_changed_choice_applies_on_relaunch_and_switches_back_with_data_intact(self):
+        def first(client):
+            client.call("/api/projects", {"code": "BTS", "title": "Before the Story"})
+            client.call("/api/ledger", {"project_code": "BTS", "status": "accepted", "body": "Synthetic decision", "source": "Test"})
+            client.call("/api/sources", {"project_code": "BTS", "name": "Notes.md",
+                                         "file_base64": b64encode(b"Synthetic note").decode()})
+            client.call("/api/chat", {"project_code": "BTS", "prompt": "First"})
+            info = client.call("/api/models/select", {"file": OTHER})
+            self.assertEqual(info["running"]["file"], QWEN)
+            self.assertTrue(info["next_differs"])
+            self.snapshot = client.call("/api/project/BTS")
+
+        def second(client):
+            info = client.call("/api/models")
+            self.assertEqual(info["running"]["label"], OTHER)
+            self.assertEqual(info["revert_to"], QWEN)
+            reply = client.call("/api/chat", {"project_code": "BTS", "prompt": "Second"})
+            self.assertEqual(reply["model"], OTHER)
+            client.call("/api/models/revert", {})
+
+        def third(client):
+            self.assertEqual(client.call("/api/models")["running"]["label"], QWEN)
+            client.call("/api/chat", {"project_code": "BTS", "prompt": "Third"})
+            self.final = client.call("/api/project/BTS")
+
+        for during in (first, second, third):
+            self.assertEqual(self.launch(during), 0)
+        self.assertEqual(self.launched(), [QWEN, OTHER, QWEN])
+        self.assertEqual(FakeProcess.max_live, 1, "never two model servers at once")
+        self.assertEqual(self.final["project"], self.snapshot["project"])
+        self.assertEqual(self.final["ledger"], self.snapshot["ledger"])
+        self.assertEqual(self.final["sources"], self.snapshot["sources"])
+        self.assertEqual(self.final["messages"][:2], self.snapshot["messages"])
+        self.assertEqual(len(self.final["messages"]), 6)
+
+    def test_failed_load_recovers_to_the_prior_working_model(self):
+        self.catalog.mark_working(QWEN)
+        self.catalog.update(next_model=OTHER)
+        self.behaviour[OTHER] = "exit"
+        self.assertEqual(self.launch(lambda client: client.call("/api/chat", {"project_code": "GENERAL", "prompt": "Hi"})), 0)
+        self.assertEqual(self.launched(), [OTHER, QWEN])
+        self.assertEqual(FakeProcess.max_live, 1)
+        settings = self.catalog.load()
+        self.assertEqual(settings["next_model"], QWEN)
+        self.assertEqual(settings["last_working"], QWEN)
+        self.assertEqual(settings["last_launch"]["status"], "ready")
+
+    def test_redirecting_readiness_check_is_refused_and_recovers(self):
+        target = ThreadingHTTPServer(("127.0.0.1", 0), RedirectTarget)
+        threading.Thread(target=target.serve_forever, daemon=True).start()
+        self.addCleanup(target.server_close)
+        self.addCleanup(target.shutdown)
+        RedirectTarget.hits = 0
+        FakeLlama.redirect_target = f"http://127.0.0.1:{target.server_port}"
+        self.catalog.mark_working(QWEN)
+        self.catalog.update(next_model=OTHER)
+        self.behaviour[OTHER] = "redirect"
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.launched(), [OTHER, QWEN])
+        self.assertTrue(self.processes[0].terminated, "a model that never became ready must be stopped")
+        self.assertEqual(RedirectTarget.hits, 0, "the readiness check followed a redirect")
+        self.assertEqual(self.catalog.load()["last_launch"]["model"], QWEN)
+
+    def test_empty_completion_through_the_launched_app_saves_nothing(self):
+        def during(client):
+            FakeLlama.completion = {"message": {"content": ""}, "finish_reason": "length"}
+            error = client.call("/api/chat", {"project_code": "GENERAL", "prompt": "Hi"}, expected=503)
+            self.assertIn("output limit", error["error"])
+            self.assertEqual(client.call("/api/project/GENERAL")["messages"], [])
+            FakeLlama.completion = {"message": {"content": None, "reasoning_content": "thinking"}, "finish_reason": "stop"}
+            error = client.call("/api/chat", {"project_code": "GENERAL", "prompt": "Hi"}, expected=503)
+            self.assertIn("empty reply", error["error"])
+            self.assertEqual(client.call("/api/project/GENERAL")["messages"], [])
+
+        self.assertEqual(self.launch(during), 0)
+
+    def test_missing_choice_offers_last_working_before_starting_anything(self):
+        self.catalog.mark_working(QWEN)
+        self.catalog.update(next_model="Deleted.gguf")
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.launched(), [QWEN])
+
+    def test_no_working_fallback_fails_clearly(self):
+        self.catalog.update(next_model=OTHER)
+        self.behaviour[OTHER] = "exit"
+        with mock.patch("sys.stderr") as stderr:
+            self.assertEqual(self.launch(), 1)
+        printed = "".join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn("No other model that has worked before", printed)
+        self.assertEqual(FakeProcess.live, 0)
+        self.assertEqual(self.opened, [])
+
+    def test_refuses_a_second_model_server(self):
+        with mock.patch.object(launcher, "port_in_use", return_value=True):
+            self.assertEqual(self.launch(), 1)
+        self.assertEqual(self.processes, [])
+
+    def test_appv3_environment_names_take_precedence(self):
+        other_exe = self.root / "custom" / "llama-server.exe"
+        other_exe.parent.mkdir()
+        other_exe.write_bytes(b"fake")
+        self.catalog.update(next_model=QWEN)
+        seen = {}
+        with mock.patch.dict(os.environ, {"LAI_SERVER_EXE": str(other_exe), "LAI_MODEL_FILE": str(self.runtime / OTHER)}):
+            self.assertEqual(self.launch(lambda client: seen.update(client.call("/api/models"))), 0)
+        self.assertEqual(self.processes[0].command[0], str(other_exe.resolve()))
+        self.assertEqual(self.launched(), [OTHER])
+        self.assertEqual(seen["running"]["label"], OTHER)
+        self.assertIn(OTHER, seen["override_path"])
+        self.assertEqual(launcher.model_files(), (self.exe.resolve(), self.runtime / QWEN))
+
+
+class DisposableDataTests(unittest.TestCase):
+    """Old-database upgrade, document import, isolation, memory, chats and copy-to-new-folder recovery."""
+
+    OLD_SCHEMA = """
+        CREATE TABLE projects (code TEXT PRIMARY KEY, title TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '',
+                               created_at TEXT NOT NULL);
+        CREATE TABLE ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, project_code TEXT NOT NULL REFERENCES projects(code),
+                             status TEXT NOT NULL CHECK(status IN ('accepted','held','proposed','superseded')),
+                             body TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+        CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, project_code TEXT NOT NULL REFERENCES projects(code),
+                               role TEXT NOT NULL CHECK(role IN ('user','assistant')), content TEXT NOT NULL,
+                               created_at TEXT NOT NULL);
+        INSERT INTO projects VALUES ('GENERAL','General','','2026-11-01T00:00:00+00:00');
+        INSERT INTO projects VALUES ('OLD','Old project','Old instructions','2026-11-01T00:00:00+00:00');
+        INSERT INTO ledger(project_code,status,body,source,created_at)
+            VALUES ('OLD','held','Synthetic old hold','Jason test','2026-11-01T00:00:00+00:00');
+        INSERT INTO messages(project_code,role,content,created_at) VALUES
+            ('OLD','user','Old failed question','2026-11-01T00:00:00+00:00'),
+            ('OLD','assistant','','2026-11-01T00:00:00+00:00'),
+            ('OLD','user','Old question','2026-11-01T00:00:01+00:00'),
+            ('OLD','assistant','Old answer','2026-11-01T00:00:01+00:00');
+    """
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.old_dir = self.root / "old-data"
+        self.old_dir.mkdir()
+        db = sqlite3.connect(self.old_dir / "local-ai.sqlite3")
+        db.executescript(self.OLD_SCHEMA)
+        db.close()
+        self.models = self.root / "models"
+        write_gguf(self.models / QWEN, "qwen35", "Qwen3.5 4B")
+        FakeLlama.alias, FakeLlama.redirect_health, FakeLlama.completion = QWEN, False, None
+        self.llama = ThreadingHTTPServer(("127.0.0.1", 0), FakeLlama)
+        threading.Thread(target=self.llama.serve_forever, daemon=True).start()
+        self.addCleanup(self.llama.server_close)
+        self.addCleanup(self.llama.shutdown)
+
+    def start_app(self, data_dir: Path) -> Client:
+        store = Store(data_dir / "local-ai.sqlite3")
+        catalog = ModelCatalog(data_dir / SETTINGS_FILE, self.models)
+        app = make_server(store, LocalModel(f"http://127.0.0.1:{self.llama.server_port}", timeout=3), 0, catalog)
+        threading.Thread(target=app.serve_forever, daemon=True).start()
+        self.addCleanup(app.server_close)
+        self.addCleanup(app.shutdown)
+        return Client(f"http://127.0.0.1:{app.server_port}")
+
+    def test_upgrade_import_isolation_memory_chats_and_recovery(self):
+        client = self.start_app(self.old_dir)
+        old = client.call("/api/project/OLD")
+        self.assertEqual(old["project"]["instructions"], "Old instructions")
+        self.assertEqual([m["content"] for m in old["messages"]], ["Old failed question", "", "Old question", "Old answer"])
+        self.assertEqual(old["sources"], [])
+
+        client.call("/api/projects", {"code": "OTHER", "title": "Other project"})
+        files = {"Chapter.docx": docx_bytes("Synthetic Word text"), "Notes.txt": b"Synthetic plain text",
+                 "Plan.md": "# Synthetic Markdown\n\nCafé line".encode()}
+        saved = {name: client.call("/api/sources", {"project_code": "OLD", "name": name,
+                                                    "file_base64": b64encode(raw).decode()}) for name, raw in files.items()}
+        bodies = {name: client.call(f"/api/project/OLD/source/{item['id']}")["body"] for name, item in saved.items()}
+        self.assertEqual(bodies, {"Chapter.docx": "Synthetic Word text", "Notes.txt": "Synthetic plain text",
+                                  "Plan.md": "# Synthetic Markdown\n\nCafé line"})
+        self.assertEqual(client.call("/api/project/OTHER")["sources"], [])
+        for item in saved.values():
+            client.call(f"/api/project/OTHER/source/{item['id']}", expected=404)
+        self.assertEqual(len(client.call("/api/project/OLD")["ledger"]), 1, "importing must not add memory")
+
+        client.call("/api/ledger", {"project_code": "OLD", "status": "proposed", "body": "Synthetic proposal", "source": "Plan.md"})
+        client.call("/api/ledger", {"project_code": "OLD", "status": "accepted", "body": "Synthetic accepted fact",
+                                    "source": f"Plan.md (saved source #{saved['Plan.md']['id']})"})
+        client.call("/api/chat", {"project_code": "OLD", "prompt": "New question",
+                                  "evidence": "Source: Notes.txt\nSynthetic plain text"})
+        client.call("/api/models/select", {"file": QWEN})
+        before = client.call("/api/project/OLD")
+        export_before = client.call("/api/export")
+        self.assertEqual(len(before["messages"]), 6)
+        self.assertIn("Synthetic plain text", before["messages"][4]["content"])
+
+        # Recovery: copy the database and model choice to a new data folder.
+        new_dir = self.root / "new-data"
+        new_dir.mkdir()
+        for name in ("local-ai.sqlite3", SETTINGS_FILE):
+            shutil.copy2(self.old_dir / name, new_dir / name)
+        restored = self.start_app(new_dir)
+        after = restored.call("/api/project/OLD")
+        self.assertEqual(after, before)
+        export_after = restored.call("/api/export")
+        self.assertEqual(export_after["projects"], export_before["projects"])
+        self.assertEqual(restored.call("/api/models")["next"]["file"], QWEN)
+        self.assertEqual(restored.call("/api/project/OTHER")["sources"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

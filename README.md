@@ -2,7 +2,7 @@
 
 An early, inspectable Windows-first local AI application for Jason Moon.
 
-**Current status:** v0.1.2. The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
+**Current status:** v0.1.3 integration candidate (APPv3 0.1.2 plus the model picker; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
 
 ## What it already does
 
@@ -30,6 +30,20 @@ Use the following official/identified project pages, and verify the filename bef
 For the verified `Desktop\LOCAL AI` folder layout, close any existing LAI app and model-server windows once, then double-click **Start Jason Local AI.cmd** in the extracted app folder. It starts both local services and opens `http://127.0.0.1:8765/` when the model is ready. Leave its single status window open while you use the app. Press Ctrl+C there to stop the session. In the chat box, Enter sends and Shift+Enter inserts a new line.
 
 This launcher uses the RTX 4070 as `CUDA0` and runs Qwen in direct-answer mode. It expects the extracted CUDA build with its runtime DLLs in `Desktop\LOCAL AI\llama-…-bin-win-cuda-…-x64` and `Qwen3.5-4B-Q4_K_M.gguf` alongside that folder. Set `LAI_RUNTIME_DIR` to use another root, or `LAI_SERVER_EXE` and `LAI_MODEL_FILE` for individual paths. The existing launchers below support manual startup and other model backends.
+
+### Choose or switch models
+
+1. Keep each `.gguf` model file in the model folder. By default that is the same `Desktop\LOCAL AI` folder (or `LAI_RUNTIME_DIR`); another folder can be saved in the app under **Model → Model folder**.
+2. The app's right-hand **Model** panel shows what is **Running now**, what starts at **Next launch**, and the **Last working** model. Until you choose, the next launch is `Qwen3.5-4B-Q4_K_M.gguf`.
+3. Pick an installed model and select **Use this model on next launch**. Files that cannot be used (vision projectors, unfinished downloads, non-GGUF files, later parts of split models) are listed but disabled, with the reason.
+4. Press Ctrl+C in the Jason Local AI window (or close it), then double-click **Start Jason Local AI.cmd**. The panel and status pill show the new model's file name, and each reply records which model answered.
+5. **Switch back to …** returns the next launch to the most recent other model that worked. If a chosen model is missing, unusable, exits, or never reports ready, the launcher says why and offers the last working model with a single Enter.
+
+The choice is stored in `model-settings.json` beside `local-ai.sqlite3` in the data folder. Choosing a model never changes projects, documents, instructions, chats or the ledger. Every model starts with the same launcher flags (`--device CUDA0 --gpu-layers 99 --reasoning off --ctx-size 4096`). Setting precedence: `LAI_MODEL_FILE` overrides the app's choice (the app shows a warning); `LAI_SERVER_EXE` overrides the CUDA folder search; `LAI_RUNTIME_DIR` changes the default folder.
+
+### Compare models on synthetic prompts
+
+With LAI running, double-click `compare-models.cmd`. It sends three synthetic prompts (an ordinary question, a candid adult-relationships question and a source-grounding question) twice each: bare to llama.cpp, and wrapped in LAI's instructions. It uses no project data and saves a report under `comparisons` in the data folder, with answers, a rough answered/declined label, seconds, tokens per second and `nvidia-smi` GPU memory. Read the answers; the labels are only a first pass. See `evaluation/LAI TESTv2 - Model Comparison.md`.
 
 ### Manual startup
 
@@ -73,7 +87,7 @@ Choose your actual drive and folder. No folder in this repository contains perso
 
 Files are read one at a time, up to 8 MiB and 1,000,000 extracted characters. Chat excerpts and memory drafts are limited to 4,000 characters each. Word import saves document-body text, including table text, without page layout, images, comments, or tracked-change review data. The original file remains separate. Plain-text and Markdown input supports UTF-8 and UTF-16 with a byte-order mark.
 
-To move to another computer, stop LAI and copy `local-ai.sqlite3` from the old data folder to the data folder on the new computer. This carries your projects, instructions, notes, chats, and saved source text. Copy your original files separately if you want those too. Install the app and a compatible local model runtime on the new computer before launching it.
+To move to another computer, stop LAI and copy `local-ai.sqlite3` (and `model-settings.json`, if you want the model choice too) from the old data folder to the data folder on the new computer. This carries your projects, instructions, notes, chats, and saved source text. Copy your original files separately if you want those too. Install the app and a compatible local model runtime on the new computer before launching it.
 
 ## Run automated tests in the source folder
 
