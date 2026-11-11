@@ -1,0 +1,108 @@
+diff --git a/local_ai/models.py b/local_ai/models.py
+index 44909e0..ed10d85 100644
+--- a/local_ai/models.py
++++ b/local_ai/models.py
+@@ -9,6 +9,7 @@ Model folder: the folder saved in the app, otherwise APPv3's runtime folder
+ launcher uses APPv3's default Qwen file in that folder.
+ """
+ 
++from contextlib import contextmanager
+ from datetime import datetime, timezone
+ import json
+ import os
+@@ -16,6 +17,7 @@ from pathlib import Path
+ import re
+ import struct
+ import threading
++import time
+ 
+ 
+ SETTINGS_FILE = "model-settings.json"
+@@ -31,6 +33,36 @@ _HEADER_BUDGET = 16_000_000
+ DEFAULT_MODEL = "Qwen3.5-4B-Q4_K_M.gguf"
+ # The app's HTTP threads and the launcher share one process; serialize read-modify-write.
+ _SETTINGS_LOCK = threading.RLock()
++_LOCK_SECONDS = 10
++
++
++@contextmanager
++def _cross_process_lock(path: Path):
++    """Serialize settings read-modify-write across processes via a lock file."""
++    lock = path.with_name(path.name + ".lock")
++    path.parent.mkdir(parents=True, exist_ok=True)
++    deadline = time.monotonic() + _LOCK_SECONDS
++    while True:
++        try:
++            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
++        except FileExistsError:
++            if time.monotonic() >= deadline:
++                try:
++                    lock.unlink()
++                except OSError:
++                    pass
++                continue
++            time.sleep(0.05)
++        else:
++            os.close(fd)
++            break
++    try:
++        yield
++    finally:
++        try:
++            lock.unlink()
++        except OSError:
++            pass
+ 
+ 
+ def default_runtime_dir() -> Path:
+@@ -139,13 +171,13 @@ class ModelCatalog:
+         with _SETTINGS_LOCK:
+             self.path.parent.mkdir(parents=True, exist_ok=True)
+             data = {**data, "format": SETTINGS_FORMAT, "updated_at": _now()}
+-            temp = self.path.with_name(self.path.name + ".tmp")
++            temp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
+             temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+             os.replace(temp, self.path)
+             return data
+ 
+     def update(self, **changes) -> dict:
+-        with _SETTINGS_LOCK:
++        with _SETTINGS_LOCK, _cross_process_lock(self.path):
+             return self.save({**self.load(), **changes})
+ 
+     def next_choice(self, data: dict | None = None) -> str:
+@@ -270,7 +302,7 @@ class ModelCatalog:
+         """Record that `name` loaded or replied. Keeps the five most recent working models."""
+         if not name or not self.resolve(name) or not self.resolve(name).is_file():
+             return
+-        with _SETTINGS_LOCK:
++        with _SETTINGS_LOCK, _cross_process_lock(self.path):
+             data = self.load()
+             history = self.working_history(data)
+             if history[:1] != [name] or data.get("last_working") != name:
+diff --git a/local_ai/server.py b/local_ai/server.py
+index b9ad066..64941ef 100644
+--- a/local_ai/server.py
++++ b/local_ai/server.py
+@@ -178,6 +178,8 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
+                 self.send_json(200, result)
+             except ModelUnavailable as exc:
+                 self.send_json(503, {"error": str(exc)})
++            except OSError as exc:
++                self.send_json(500, {"error": f"Local settings could not be saved: {exc}"})
+             except (ValueError, TypeError) as exc:
+                 self.send_json(400, {"error": str(exc)})
+ 
+diff --git a/local_ai/web/index.html b/local_ai/web/index.html
+index 60a7796..e2ea83e 100644
+--- a/local_ai/web/index.html
++++ b/local_ai/web/index.html
+@@ -91,7 +91,7 @@
+   <dialog id="project-dialog" class="project-dialog">
+     <form id="project-form">
+       <h2>New project</h2><p>Create an isolated workspace. Its records will not be mixed with another project.</p>
+-      <label for="new-code">Short project code</label><input id="new-code" maxlength="20" required placeholder="Example: HCDD" pattern="[A-Za-z][A-Za-z0-9-]{1,19}">
++      <label for="new-code">Short project code</label><input id="new-code" maxlength="20" required placeholder="Example: HCDD" pattern="[A-Za-z][A-Za-z0-9\-]{1,19}">
+       <label for="new-title">Project title</label><input id="new-title" maxlength="120" required placeholder="Example: How Christian Doctrine Developed">
+       <div class="dialog-actions"><button type="button" class="secondary-button" id="cancel-project">Cancel</button><button type="submit" class="primary-button">Create project</button></div>
+       <p id="dialog-error" class="error" role="alert" hidden></p>
