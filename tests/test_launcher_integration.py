@@ -190,7 +190,10 @@ class LauncherIntegrationTests(unittest.TestCase):
 
     def popen(self, command, cwd=None):
         alias = command[command.index("--alias") + 1]
-        process = FakeProcess(command, self.behaviour.get(alias, "ready"), cwd)
+        behaviour = self.behaviour.get(alias, "ready")
+        if callable(behaviour):
+            behaviour = behaviour(command)
+        process = FakeProcess(command, behaviour, cwd)
         self.processes.append(process)
         return process
 
@@ -228,7 +231,7 @@ class LauncherIntegrationTests(unittest.TestCase):
         self.assertEqual(self.opened, [f"http://127.0.0.1:{launcher.APP_PORT}/"])
         self.assertEqual(seen["models"]["running"]["label"], QWEN)
         self.assertEqual(seen["models"]["next"]["file"], QWEN)
-        self.assertEqual(seen["reply"], {"answer": f"Reply from {QWEN}.", "model": QWEN})
+        self.assertEqual((seen["reply"]["answer"], seen["reply"]["model"]), (f"Reply from {QWEN}.", QWEN))
         self.assertTrue(self.processes[0].terminated, "the model must stop when the app stops")
         self.assertEqual(FakeProcess.live, 0)
         self.assertEqual(self.catalog.load()["last_launch"]["status"], "ready")
@@ -308,6 +311,25 @@ class LauncherIntegrationTests(unittest.TestCase):
             self.assertEqual(client.call("/api/project/GENERAL")["messages"], [])
 
         self.assertEqual(self.launch(during), 0)
+
+    def test_chosen_working_memory_is_used_at_launch(self):
+        self.catalog.set_context(8192)
+        self.assertEqual(self.launch(), 0)
+        command = self.processes[0].command
+        self.assertEqual(command[command.index("--ctx-size") + 1], "8192")
+        self.assertEqual(self.catalog.context_choice(), 8192)
+
+    def test_larger_working_memory_that_will_not_load_returns_to_standard_on_the_same_model(self):
+        self.catalog.set_context(16384)
+        self.behaviour[QWEN] = lambda command: "ready" if command[command.index("--ctx-size") + 1] == "4096" else "exit"
+        with mock.patch("builtins.input", side_effect=AssertionError("no question should be asked")):
+            self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.launched(), [QWEN, QWEN])
+        sizes = [p.command[p.command.index("--ctx-size") + 1] for p in self.processes]
+        self.assertEqual(sizes, ["16384", "4096"])
+        self.assertEqual(self.catalog.context_choice(), 4096)
+        self.assertEqual(FakeProcess.max_live, 1)
+        self.assertEqual(self.catalog.load()["last_launch"]["status"], "ready")
 
     def test_missing_choice_offers_last_working_before_starting_anything(self):
         self.catalog.mark_working(QWEN)

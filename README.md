@@ -2,7 +2,7 @@
 
 An early, inspectable Windows-first local AI application for Jason Moon.
 
-**Current status:** v0.1.3 integration candidate (APPv3 0.1.2 plus the model picker; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
+**Current status:** v0.1.4 candidate (APPv3 0.1.2, the model picker, Vibe's fixes, working-memory handling and a Windows self-check; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
 
 ## What it already does
 
@@ -40,6 +40,16 @@ This launcher uses the RTX 4070 as `CUDA0` and runs Qwen in direct-answer mode. 
 5. **Switch back to …** returns the next launch to the most recent other model that worked. If a chosen model is missing, unusable, exits, or never reports ready, the launcher says why and offers the last working model with a single Enter.
 
 The choice is stored in `model-settings.json` beside `local-ai.sqlite3` in the data folder. Choosing a model never changes projects, documents, instructions, chats or the ledger. Every model starts with the same launcher flags (`--device CUDA0 --gpu-layers 99 --reasoning off --ctx-size 4096`). Setting precedence: `LAI_MODEL_FILE` overrides the app's choice (the app shows a warning); `LAI_SERVER_EXE` overrides the CUDA folder search; `LAI_RUNTIME_DIR` changes the default folder.
+
+### Check the app on this computer
+
+Close Jason Local AI, then double-click **Check Jason Local AI.cmd**. It runs the automated tests, finds the runtime, model files and GPU, starts the chosen model the same way the launcher does, sends synthetic messages to the model and through the app, stops the model, and saves one report in the `reports` folder beside the app (it opens in Notepad). Upload that file to Claude Code or ChatGPT. The check uses an empty temporary data folder: it does not open your database or change the saved model choice, and the report contains no chat or document text. Your home folder is written as `~`.
+
+### Working memory
+
+A model can hold a limited amount of text at once (its context, counted in tokens; a token is about three-quarters of a word). The app asks the running model for its size, counts what it is about to send, and leaves out the oldest saved messages that do not fit. They stay saved, and the app tells you when it happens. A message whose own excerpt is too long is refused with the reason and nothing is sent. Replies have room for about 750 words; a reply that reaches the limit is marked so you can send “continue”.
+
+The launcher starts the model with 4,096 tokens, as in APPv3. **Model → Working memory** offers 8,192 and 16,384 for the next start. Larger sizes use more GPU memory and are untested on the laptop; if a larger size will not load, the launcher returns to 4,096 on the same model.
 
 ### Compare models on synthetic prompts
 
@@ -101,7 +111,7 @@ The tests use a fake local model endpoint; **they do not benchmark the RTX 4070 
 
 - You enter the source and status of decisions directly. The model cannot modify the ledger using a chat message.
 - The data model currently records entries by addition. It has no reviewed correction/acceptance workflow or provenance verification yet; do not treat a typed source as independently verified.
-- Historical chats are retained per project. The last eight messages are supplied as context, and lengthy histories require later retrieval work.
+- Historical chats are retained per project. The most recent messages that fit the model's working memory (up to 40) are supplied as context; older ones need later retrieval work.
 - Pasted source text is provided for the model to reason about, but citation verification is not implemented. A citation in a generated answer is **not yet mechanically checked**.
 - Document import is manual. There is no automatic indexing, LoRA training, agent command execution, automatic tools, speech, image, or video implementation.
 - The interface is for a single trusted local computer. Loopback binding does not provide user authentication against another local process.

@@ -116,6 +116,7 @@ async function selectProject(code) {
   $("instructions").value = detail.project.instructions;
   $("note-status").textContent = "";
   $("error").hidden = true;
+  $("chat-note").hidden = true;
   $("message").value = "";
   $("evidence-text").value = "";
   $("source-file").value = "";
@@ -265,8 +266,10 @@ $("chat-form").addEventListener("submit", async (event) => {
   $("error").hidden = true;
   const currentCode = state.current;
   try {
+    $("chat-note").hidden = true;
     const reply = await api("/api/chat", { project_code: currentCode, prompt, evidence: $("evidence-text").value });
     await selectProjectAfterChat(currentCode);
+    chatNote(reply);
     status(`Replied: ${(reply.model || "local model").split("/").pop()}`, "ok");
     refreshModels();
   } catch (error) {
@@ -280,6 +283,21 @@ $("chat-form").addEventListener("submit", async (event) => {
     $("send").textContent = "Send ↗";
   }
 });
+
+function tokensText(tokens) {
+  return `${tokens.toLocaleString()} tokens (about ${(Math.round(tokens * 0.75 / 100) * 100).toLocaleString()} words)`;
+}
+
+function chatNote(reply) {
+  const notes = [];
+  if (reply.truncated) notes.push("This reply reached the length limit. Send “continue” to get the rest.");
+  if (reply.history_dropped) {
+    const size = reply.context_tokens ? ` of ${tokensText(reply.context_tokens)}` : "";
+    notes.push(`To fit the model's working memory${size}, ${reply.history_dropped} earlier message${reply.history_dropped === 1 ? " was" : "s were"} left out of this reply. They are still saved.`);
+  }
+  $("chat-note").textContent = notes.join(" ");
+  $("chat-note").hidden = !notes.length;
+}
 
 async function selectProjectAfterChat(code) {
   const detail = await api(`/api/project/${encodeURIComponent(code)}`);
@@ -369,6 +387,18 @@ function renderModels(info) {
   $("model-revert").hidden = !info.revert_to;
   if (info.revert_to) $("model-revert").textContent = `Switch back to ${info.revert_to.split("/").pop()}`;
 
+  $("model-context-now").textContent = running.ok && running.context_tokens ? tokensText(running.context_tokens) : "Not reported";
+  const contextSelect = $("model-context");
+  contextSelect.replaceChildren();
+  const contextNames = ["Standard", "Larger", "Largest"];
+  info.context_options.forEach((size, index) => {
+    const option = document.createElement("option");
+    option.value = String(size);
+    option.textContent = `${contextNames[index] || "Size"}: ${tokensText(size)}`;
+    contextSelect.append(option);
+  });
+  contextSelect.value = String(info.context_next);
+
   const select = $("model-choice");
   select.replaceChildren();
   if (!info.installed.length) {
@@ -426,6 +456,13 @@ $("model-revert").addEventListener("click", async () => {
     renderModels(info);
     modelNote(`Saved. ${info.next.label} will start the next time you double-click Start Jason Local AI.cmd.`);
   } catch (error) { modelNote(error.message, true); }
+});
+$("model-context").addEventListener("change", async () => {
+  try {
+    const info = await api("/api/models/context", { ctx_size: Number($("model-context").value) });
+    renderModels(info);
+    modelNote(`Saved. Working memory will be ${tokensText(info.context_next)} at the next start.`);
+  } catch (error) { modelNote(error.message, true); refreshModels(); }
 });
 $("model-folder-save").addEventListener("click", async () => {
   try {

@@ -1,14 +1,53 @@
 """A narrowly scoped client for one explicitly local, OpenAI-compatible runtime."""
 
+from dataclasses import dataclass
+import hashlib
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
 
+# The model's working memory (context) is counted in tokens; a token is roughly three-quarters of a word.
+DEFAULT_CONTEXT_TOKENS = 4096   # used when the local server does not report its own size
+MAX_REPLY_TOKENS = 1024         # room kept for a reply when the context allows it (about 750 words)
+MIN_REPLY_TOKENS = 256          # below this much room, the message is refused instead of sent
+SAFETY_TOKENS = 48              # chat-template tokens the count cannot see
+MESSAGE_OVERHEAD_TOKENS = 8     # role markers around each message
+HISTORY_MESSAGES = 40           # most recent saved messages considered; only those that fit are sent
+
+
 class ModelUnavailable(Exception):
     pass
+
+
+class ModelRejected(ModelUnavailable):
+    """The local server answered, but refused the request."""
+
+    def __init__(self, message: str, kind: str = "refused",
+                 prompt_tokens: int | None = None, context_tokens: int | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.prompt_tokens = prompt_tokens
+        self.context_tokens = context_tokens
+
+
+class ContextTooLarge(ValueError):
+    """The new message alone cannot fit in the running model's context."""
+
+
+@dataclass
+class Reply:
+    text: str
+    model_id: str
+    truncated: bool = False        # the model stopped at its length limit
+    history_dropped: int = 0       # earlier saved messages left out to fit
+    prompt_tokens: int = 0         # planned size of what was sent
+    context_tokens: int = 0        # the running model's context size
+    context_known: bool = False    # False when the server did not report it
+    tokens_per_second: float | None = None
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -34,6 +73,10 @@ class LocalModel:
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         self.explicit_model = os.getenv("LAI_MODEL_ID", "").strip()
         self.last_model_id = ""
+        # Generating a long reply can take minutes on a large model; other requests stay short.
+        self.chat_timeout = 300 if timeout >= 120 else timeout
+        self._token_cache: dict[tuple[str, str], int] = {}
+        self._tokenize_retry_at = 0.0
 
     def _json_request(self, route: str, body: dict | None = None, timeout: float | None = None) -> dict:
         method = "POST" if body is not None else "GET"
@@ -55,11 +98,38 @@ class LocalModel:
                 return result
         except ModelUnavailable:
             raise
+        except urllib.error.HTTPError as exc:
+            # The server is running and said no. Pass its reason on instead of calling it unavailable.
+            raise self._rejection(exc) from exc
         except (urllib.error.URLError, TimeoutError, OSError, ValueError, UnicodeError) as exc:
             raise ModelUnavailable(
                 f"The local model server at {self.base} is unavailable or returned an invalid response. "
                 "Start the downloaded llama.cpp server. No cloud fallback was used."
             ) from exc
+
+    def _rejection(self, exc: urllib.error.HTTPError) -> ModelRejected:
+        try:
+            detail = json.loads(exc.read(65536))
+        except (OSError, ValueError, UnicodeError):
+            detail = {}
+        finally:
+            exc.close()
+        error = detail.get("error") if isinstance(detail, dict) else None
+        if isinstance(error, dict):
+            message, kind = str(error.get("message") or ""), str(error.get("type") or "")
+        else:
+            message, kind, error = (error if isinstance(error, str) else ""), "", {}
+        lowered = message.lower()
+        if kind == "exceed_context_size_error" or "context size" in lowered or "context window" in lowered:
+            numbers = [error.get(key) for key in ("n_prompt_tokens", "n_ctx")]
+            prompt_tokens, context_tokens = (n if isinstance(n, int) and not isinstance(n, bool) else None for n in numbers)
+            return ModelRejected("This request is longer than the local model's working memory.",
+                                 "context", prompt_tokens, context_tokens)
+        if exc.code == 503 and ("loading" in lowered or kind == "unavailable_error"):
+            return ModelRejected("The local model is still loading. Wait a moment and send your message again.", "loading")
+        reason = " ".join(message.split())[:300] or f"HTTP {exc.code}"
+        return ModelRejected(f"The local model server at {self.base} refused the request ({reason}). "
+                             "No cloud fallback was used.")
 
     def model_id(self) -> str:
         if self.explicit_model:
@@ -88,15 +158,88 @@ class LocalModel:
             return {"ok": False, "id": "", "error": "The local model server is running but reports no loaded model."}
         return {"ok": True, "id": model_id, "error": ""}
 
-    def chat(self, messages: list[dict]) -> str:
+    def context_size(self, timeout: float = 3) -> tuple[int, bool]:
+        """(tokens, known): the running model's context per conversation, from llama.cpp's /props."""
+        try:
+            props = self._json_request("/props", timeout=timeout)
+        except ModelUnavailable:
+            return DEFAULT_CONTEXT_TOKENS, False
+        settings = props.get("default_generation_settings")
+        n_ctx = settings.get("n_ctx") if isinstance(settings, dict) else None
+        if isinstance(n_ctx, int) and not isinstance(n_ctx, bool) and 256 <= n_ctx <= 4_000_000:
+            return n_ctx, True
+        return DEFAULT_CONTEXT_TOKENS, False
+
+    def count_tokens(self, text: str, model_id: str = "", exact: bool = True) -> int:
+        """Tokens in `text`: the model's own count when available, otherwise a cautious estimate."""
+        raw = text.encode("utf-8")
+        estimate = max(1, -(-len(raw) // 3))
+        if not exact or time.monotonic() < self._tokenize_retry_at:
+            return estimate
+        key = (model_id, hashlib.sha256(raw).hexdigest())
+        cached = self._token_cache.get(key)
+        if cached is not None:
+            return cached
+        try:
+            tokens = self._json_request("/tokenize", {"content": text}, timeout=15).get("tokens")
+        except ModelUnavailable:
+            tokens = None
+        if not isinstance(tokens, list):
+            self._tokenize_retry_at = time.monotonic() + 60
+            return estimate
+        if len(self._token_cache) > 2000:
+            self._token_cache.clear()
+        self._token_cache[key] = len(tokens)
+        return len(tokens)
+
+    def reply(self, messages: list[dict]) -> Reply:
+        """Send [system, *history, user], leaving out the oldest history that does not fit."""
         model_id = self.model_id()
+        context_tokens, known = self.context_size()
+
+        def count(text: str) -> int:
+            # Only a server that reported its context (llama.cpp) is asked to count tokens.
+            return self.count_tokens(text, model_id, exact=known) + MESSAGE_OVERHEAD_TOKENS
+
+        fitted, dropped, prompt_tokens = fit_context(messages, count, context_tokens)
+        plan = Reply("", model_id, history_dropped=dropped, prompt_tokens=prompt_tokens,
+                     context_tokens=context_tokens, context_known=known)
+        try:
+            return self._complete(fitted, reply_room(context_tokens, prompt_tokens), plan)
+        except ModelRejected as exc:
+            if exc.kind != "context":
+                raise
+            rejected = exc
+        # The count was too low for this model. Use the server's own numbers and send no history.
+        context_tokens = rejected.context_tokens or context_tokens
+        scale = max(1.0, (rejected.prompt_tokens or prompt_tokens * 1.25) / max(1, prompt_tokens))
+        system, user = messages[0], messages[-1]
+        fixed = int((count(system["content"]) + count(user["content"]) + SAFETY_TOKENS) * scale)
+        if len(fitted) <= 2:   # nothing left to drop: the message itself is too long
+            raise too_large(max(fixed, context_tokens + 1), context_tokens) from rejected
+        if fixed > context_tokens - MIN_REPLY_TOKENS:
+            raise too_large(fixed, context_tokens) from rejected
+        plan.history_dropped, plan.prompt_tokens, plan.context_tokens = len(messages) - 2, fixed, context_tokens
+        try:
+            return self._complete([system, user], reply_room(context_tokens, fixed), plan)
+        except ModelRejected as exc:
+            if exc.kind != "context":
+                raise
+            context_tokens = exc.context_tokens or context_tokens
+            raise too_large(max(exc.prompt_tokens or fixed, context_tokens + 1), context_tokens) from exc
+
+    def chat(self, messages: list[dict]) -> str:
+        return self.reply(messages).text
+
+    def _complete(self, messages: list[dict], max_tokens: int, plan: Reply) -> Reply:
+        model_id = plan.model_id
         result = self._json_request("/v1/chat/completions", {
             "model": model_id,
             "messages": messages,
             "stream": False,
-            "max_tokens": 512,
+            "max_tokens": max_tokens,
             "temperature": 0.5,
-        })
+        }, timeout=self.chat_timeout)
         try:
             choice = result["choices"][0]
             message = choice["message"]
@@ -110,11 +253,57 @@ class LocalModel:
         answer = text.strip() if text else ""
         if answer:
             self.last_model_id = model_id
-            return answer
+            timings = result.get("timings")
+            speed = timings.get("predicted_per_second") if isinstance(timings, dict) else None
+            plan.text = answer
+            plan.truncated = choice.get("finish_reason") == "length"
+            plan.tokens_per_second = round(speed, 1) if isinstance(speed, (int, float)) and speed > 0 else None
+            return plan
         if choice.get("finish_reason") == "length":
             raise ModelUnavailable("The local model reached its output limit before giving an answer. "
                                    "Restart it with Start Jason Local AI and try again.")
         raise ModelUnavailable("The local model returned an empty reply. Try sending your message again.")
+
+
+def reply_room(context_tokens: int, prompt_tokens: int) -> int:
+    return max(MIN_REPLY_TOKENS, min(MAX_REPLY_TOKENS, context_tokens - prompt_tokens))
+
+
+def too_large(needed: int, context_tokens: int) -> ContextTooLarge:
+    over = needed - (context_tokens - MIN_REPLY_TOKENS)
+    characters = max(100, -(-over * 4 // 100) * 100)
+    return ContextTooLarge(
+        "This message is too long for the running model's working memory. Your message, its excerpts and this "
+        f"project's instructions and accepted records need about {needed:,} tokens. The model holds "
+        f"{context_tokens:,} and needs {MIN_REPLY_TOKENS} of those for a reply. Shorten the excerpt by about "
+        f"{characters:,} characters, or choose a larger working memory under Model. Nothing was sent or saved."
+    )
+
+
+def fit_context(messages: list[dict], count, context_tokens: int) -> tuple[list[dict], int, int]:
+    """Keep the newest whole exchanges that fit. Returns (messages, history messages dropped, planned tokens).
+
+    `messages` is [system, *history, user]; `count(text)` returns tokens for one message.
+    """
+    system, history, user = messages[0], messages[1:-1], messages[-1]
+    fixed = count(system["content"]) + count(user["content"]) + SAFETY_TOKENS
+    if fixed > context_tokens - MIN_REPLY_TOKENS:
+        raise too_large(fixed, context_tokens)
+    budget = context_tokens - min(MAX_REPLY_TOKENS, context_tokens // 3) - fixed
+    kept: list[dict] = []
+    used = 0
+    exchange: list[dict] = []
+    for message in reversed(history):
+        exchange.insert(0, message)
+        if message["role"] != "user":
+            continue
+        cost = sum(count(item["content"]) for item in exchange)
+        if used + cost > budget:
+            break
+        kept[:0] = exchange
+        used += cost
+        exchange = []
+    return [system, *kept, user], len(history) - len(kept), fixed + used
 
 
 def build_context(project: dict, ledger: list[dict], history: list[dict], prompt: str, evidence: str) -> list[dict]:

@@ -25,7 +25,7 @@ import time
 import webbrowser
 
 from .model import LocalModel, ModelUnavailable
-from .models import SETTINGS_FILE, ModelCatalog, default_runtime_dir
+from .models import CONTEXT_SIZES, SETTINGS_FILE, ModelCatalog, default_runtime_dir
 from .server import default_data_dir, make_server
 from .storage import Store
 
@@ -61,11 +61,12 @@ def model_files() -> tuple[Path, Path]:
     return executable, model
 
 
-def build_command(executable: Path, model_path: Path, alias: str) -> list[str]:
+def build_command(executable: Path, model_path: Path, alias: str, ctx_size: int = CONTEXT_SIZES[0]) -> list[str]:
     # APPv3's verified flags for the RTX 4070 and Qwen direct answers, unchanged for every model.
     # --alias makes /v1/models report the file name, so the app shows exactly what is running.
+    # --ctx-size is 4096 unless a larger working memory was chosen in the app.
     return [str(executable), "--model", str(model_path), "--alias", alias, "--host", HOST,
-            "--port", str(MODEL_PORT), "--ctx-size", "4096", "--device", "CUDA0",
+            "--port", str(MODEL_PORT), "--ctx-size", str(ctx_size), "--device", "CUDA0",
             "--gpu-layers", "99", "--reasoning", "off"]
 
 
@@ -170,9 +171,10 @@ def main() -> int:
             tried: set[str] = set()
             while True:
                 name, model_path = choose_model(catalog, tried)
+                ctx_size = catalog.context_choice()
                 print(f"Starting {model_path.name}. Keep this window open while you use Jason Local AI.", flush=True)
                 catalog.update(launched_model=name, last_launch={"model": name, "status": "starting", "at": stamp()})
-                process = subprocess.Popen(build_command(executable, model_path, name), cwd=executable.parent)
+                process = subprocess.Popen(build_command(executable, model_path, name, ctx_size), cwd=executable.parent)
                 try:
                     try:
                         wait_for_model(process, LocalModel(model_url, timeout=1))
@@ -180,6 +182,12 @@ def main() -> int:
                         stop(process)
                         catalog.update(last_launch={"model": name, "status": "failed", "at": stamp(), "message": str(exc)})
                         print(f"{model_path.name} did not start: {exc}", flush=True)
+                        if ctx_size != CONTEXT_SIZES[0]:
+                            # A larger working memory may not fit this GPU. Go back to the standard size first.
+                            catalog.set_context(CONTEXT_SIZES[0])
+                            print(f"Trying {model_path.name} again with the standard working memory "
+                                  f"({CONTEXT_SIZES[0]:,} tokens).", flush=True)
+                            continue
                         if os.getenv("LAI_MODEL_FILE", "").strip():
                             raise
                         tried.add(name)

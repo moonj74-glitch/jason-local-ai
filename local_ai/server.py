@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from . import __version__
 from .documents import MAX_FILE_BYTES, MAX_SOURCE_REQUEST_BYTES, read_source
-from .model import LocalModel, ModelUnavailable, build_context
+from .model import HISTORY_MESSAGES, LocalModel, ModelUnavailable, build_context
 from .models import SETTINGS_FILE, ModelCatalog, default_runtime_dir
 from .storage import Store
 
@@ -33,7 +33,11 @@ def default_data_dir() -> Path:
 
 
 def model_status(catalog: ModelCatalog, model: LocalModel) -> dict:
-    return catalog.status(model.describe(), os.getenv("LAI_MODEL_FILE", "").strip())
+    running = model.describe()
+    if running["ok"]:
+        tokens, known = model.context_size()
+        running["context_tokens"] = tokens if known else None
+    return catalog.status(running, os.getenv("LAI_MODEL_FILE", "").strip())
 
 
 def make_server(store: Store, model: LocalModel, port: int = 8765,
@@ -157,17 +161,24 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                     source_message = prompt.strip()
                     if evidence.strip():
                         source_message += "\n\n[Supplied evidence]\n" + evidence.strip()
-                    context = build_context(project, store.entries(code, ("accepted", "held")), store.messages(code, 8), prompt, evidence)
-                    response = model.chat(context)
-                    store.save_exchange(code, source_message, response)
-                    replied_with = catalog.match_running(model.last_model_id)
+                    context = build_context(project, store.entries(code, ("accepted", "held")),
+                                            store.messages(code, HISTORY_MESSAGES), prompt, evidence)
+                    reply = model.reply(context)
+                    store.save_exchange(code, source_message, reply.text)
+                    replied_with = catalog.match_running(reply.model_id)
                     catalog.mark_working(replied_with)
-                    result = {"answer": response, "model": replied_with or model.last_model_id}
+                    result = {"answer": reply.text, "model": replied_with or reply.model_id,
+                              "truncated": reply.truncated, "history_dropped": reply.history_dropped,
+                              "context_tokens": reply.context_tokens if reply.context_known else None,
+                              "tokens_per_second": reply.tokens_per_second}
                 elif route == "/api/models/select":
                     catalog.select(payload.get("file", ""))
                     result = model_status(catalog, model)
                 elif route == "/api/models/revert":
                     catalog.revert()
+                    result = model_status(catalog, model)
+                elif route == "/api/models/context":
+                    catalog.set_context(payload.get("ctx_size"))
                     result = model_status(catalog, model)
                 elif route == "/api/models/folder":
                     catalog.set_model_dir(payload.get("model_dir", ""))

@@ -47,6 +47,7 @@
           <textarea id="evidence-text" rows="4" maxlength="12000" placeholder="Source: ...\nPage or section: ...\nExcerpt: ..."></textarea>
         </details>
         <div class="composer-actions"><small id="model-address">Model server: 127.0.0.1:8080</small><button id="send" type="submit" class="primary-button">Send <span aria-hidden="true">↗</span></button></div>
+        <p id="chat-note" class="helper chat-note" role="status" hidden></p>
         <p id="error" class="error" role="alert" hidden></p>
       </form>
     </main>
@@ -59,6 +60,7 @@
           <dt>Running now</dt><dd id="model-running">Checking…</dd>
           <dt>Next launch</dt><dd id="model-next">Not chosen yet</dd>
           <dt>Last working</dt><dd id="model-last">None recorded yet</dd>
+          <dt>Working memory</dt><dd id="model-context-now">Not reported</dd>
         </dl>
         <p id="model-alert" class="model-alert" role="alert" hidden></p>
         <label for="model-choice">Installed models in your model folder</label>
@@ -67,6 +69,11 @@
         <button type="button" class="secondary-button" id="model-save">Use this model on next launch</button>
         <button type="button" class="secondary-button" id="model-revert" hidden>Switch back to last working model</button>
         <p class="helper" id="model-howto">Your choice takes effect at the next start: press Ctrl+C in the Jason Local AI window (or close it), then double-click <strong>Start Jason Local AI.cmd</strong>. Projects, documents and memory are not changed.</p>
+        <details class="model-folder"><summary>Working memory</summary>
+          <p class="helper">How much conversation and excerpt text the model can hold at once. Larger sizes use more GPU memory and take effect at the next start. If a larger size will not load, the launcher returns to Standard.</p>
+          <label for="model-context">Working memory at next launch</label>
+          <select id="model-context"></select>
+        </details>
         <details class="model-folder"><summary>Model folder</summary>
           <label for="model-folder">Folder that holds your .gguf files</label>
           <input id="model-folder" maxlength="1000" placeholder="Example: D:\LocalAI\models">

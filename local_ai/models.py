@@ -31,6 +31,8 @@ _SPLIT = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 _SCALAR_SIZES = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 _HEADER_BUDGET = 16_000_000
 DEFAULT_MODEL = "Qwen3.5-4B-Q4_K_M.gguf"
+# Working memory (llama.cpp --ctx-size) offered in the app. The first is APPv3's verified value.
+CONTEXT_SIZES = (4096, 8192, 16384)
 # The app's HTTP threads and the launcher share one process; serialize read-modify-write.
 _SETTINGS_LOCK = threading.RLock()
 _LOCK_SECONDS = 10
@@ -173,12 +175,34 @@ class ModelCatalog:
             data = {**data, "format": SETTINGS_FORMAT, "updated_at": _now()}
             temp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
             temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(temp, self.path)
+            for attempt in range(5):
+                try:
+                    os.replace(temp, self.path)
+                    break
+                except PermissionError:
+                    # Windows: a virus scanner or editor can hold the file open for a moment.
+                    if attempt == 4:
+                        try:
+                            temp.unlink()
+                        except OSError:
+                            pass
+                        raise
+                    time.sleep(0.1)
             return data
 
     def update(self, **changes) -> dict:
         with _SETTINGS_LOCK, _cross_process_lock(self.path):
             return self.save({**self.load(), **changes})
+
+    def context_choice(self, data: dict | None = None) -> int:
+        """Working memory for the next launch; APPv3's 4096 unless another offered size was saved."""
+        size = (data or self.load()).get("ctx_size")
+        return size if size in CONTEXT_SIZES and not isinstance(size, bool) else CONTEXT_SIZES[0]
+
+    def set_context(self, size) -> dict:
+        if isinstance(size, bool) or size not in CONTEXT_SIZES:
+            raise ModelChoiceError("Choose one of the offered working-memory sizes.")
+        return self.update(ctx_size=size)
 
     def next_choice(self, data: dict | None = None) -> str:
         """The saved choice, or APPv3's default Qwen file when nothing has been chosen."""
@@ -341,4 +365,6 @@ class ModelCatalog:
             "model_dir": str(self.model_dir(data) or ""),
             "installed": self.installed(data),
             "override_path": override_path,
+            "context_next": self.context_choice(data),
+            "context_options": list(CONTEXT_SIZES),
         }
