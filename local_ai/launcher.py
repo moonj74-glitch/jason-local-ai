@@ -4,7 +4,9 @@ Used by "Start Jason Local AI.cmd". Starts the chosen model (the app's Model
 setting), waits for it to report ready, serves the app on 127.0.0.1:8765, opens
 the browser and stops the model when the app stops. If the chosen model is
 missing, unusable or fails to load, it offers the most recent other model that
-worked.
+worked. While the app runs, it can switch to another installed model without a
+restart: the old model is stopped first, and if the new one fails to load, the
+previous one is started again.
 
 Paths, in order of precedence:
   llama-server.exe: LAI_SERVER_EXE, else the single extracted CUDA build
@@ -21,11 +23,12 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
 
 from .model import LocalModel, ModelUnavailable
-from .models import CONTEXT_SIZES, SETTINGS_FILE, ModelCatalog, default_runtime_dir
+from .models import CONTEXT_SIZES, SETTINGS_FILE, ModelCatalog, ModelChoiceError, default_runtime_dir
 from .server import default_data_dir, make_server
 from .storage import Store
 
@@ -95,6 +98,134 @@ def stop(process: subprocess.Popen) -> None:
             process.wait()
 
 
+class ModelRunner:
+    """Owns the llama-server process. One model at a time; never two."""
+
+    def __init__(self, executable: Path, catalog: ModelCatalog, model_url: str):
+        self.executable, self.catalog, self.model_url = executable, catalog, model_url
+        self.process: subprocess.Popen | None = None
+        self.name = ""
+        self.closed = False
+        self._lock = threading.Lock()          # guards process, name and closed
+        self._switch_lock = threading.Lock()   # held for the whole of one switch
+        self._state = {"state": "idle", "target": "", "message": "", "at": ""}
+        self.thread: threading.Thread | None = None
+
+    def available(self) -> bool:
+        # LAI_MODEL_FILE pins the model for this session, so in-app switching is off.
+        return not os.getenv("LAI_MODEL_FILE", "").strip()
+
+    @property
+    def switching(self) -> bool:
+        return self._state["state"] == "switching"
+
+    def status(self) -> dict:
+        return dict(self._state)
+
+    def _set(self, state: str, target: str, message: str) -> None:
+        self._state = {"state": state, "target": target, "message": message, "at": stamp()}
+
+    def start(self, name: str, model_path: Path, ctx_size: int) -> None:
+        """Start one model and wait until it is ready. On any failure no process is left running."""
+        with self._lock:
+            if self.closed:
+                raise RuntimeError("Jason Local AI is shutting down.")
+            process = subprocess.Popen(build_command(self.executable, model_path, name, ctx_size),
+                                       cwd=self.executable.parent)
+            self.process, self.name = process, name    # registered at once, so close() can always stop it
+        try:
+            wait_for_model(process, LocalModel(self.model_url, timeout=1))
+        except BaseException:
+            self._stop(process)
+            raise
+
+    def _stop(self, process: subprocess.Popen | None) -> None:
+        if process is None:
+            return
+        stop(process)
+        with self._lock:
+            if self.process is process:
+                self.process, self.name = None, ""
+
+    def stop_model(self) -> None:
+        with self._lock:
+            process = self.process
+        self._stop(process)
+
+    def close(self) -> None:
+        """Stop the model for good. A switch still in progress cannot start another one."""
+        with self._lock:
+            self.closed = True
+            process, self.process, self.name = self.process, None, ""
+        if process is not None:
+            stop(process)
+
+    def request_switch(self, name: str) -> None:
+        if not isinstance(name, str) or not name.strip():
+            raise ModelChoiceError("Choose an installed model.")
+        name = name.strip()
+        entry = self.catalog.describe_file(name)
+        if entry["problem"]:
+            raise ModelChoiceError(f"{entry['label'] or name} {entry['problem']}")
+        if not self._switch_lock.acquire(blocking=False):
+            raise ModelChoiceError("A model switch is already in progress.")
+        self._set("switching", name, f"Starting {Path(name).name}. This can take a minute.")
+        self.thread = threading.Thread(target=self._switch, args=(name,), daemon=True)
+        self.thread.start()
+
+    def _load(self, name: str) -> str:
+        """Start `name`, returning '' on success or the reason it failed. Falls back to standard working memory."""
+        path = self.catalog.resolve(name)
+        ctx_size = self.catalog.context_choice()
+        self.catalog.update(launched_model=name, last_launch={"model": name, "status": "starting", "at": stamp()})
+        try:
+            self.start(name, path, ctx_size)
+        except RuntimeError as first:
+            if ctx_size == CONTEXT_SIZES[0] or self.closed:
+                return str(first)
+            self.catalog.set_context(CONTEXT_SIZES[0])
+            try:
+                self.start(name, path, CONTEXT_SIZES[0])
+            except RuntimeError as second:
+                return str(second)
+        self.catalog.mark_working(name)
+        self.catalog.update(next_model=name, last_launch={"model": name, "status": "ready", "at": stamp()})
+        return ""
+
+    def _switch(self, name: str) -> None:
+        previous = self.name
+        label = Path(name).name
+        try:
+            self.stop_model()
+            deadline = time.monotonic() + 10
+            while port_in_use(MODEL_PORT) and time.monotonic() < deadline:
+                time.sleep(0.1)     # the old model must release the port and the GPU first
+            reason = self._load(name)
+            if not reason:
+                print(f"Switched to {label}.", flush=True)
+                self._set("ready", name, f"{label} is running.")
+                return
+            self.catalog.update(last_launch={"model": name, "status": "failed", "at": stamp(), "message": reason})
+            print(f"{label} did not start: {reason}", flush=True)
+            if self.closed:
+                self._set("failed", name, "Jason Local AI is shutting down.")
+            elif previous and previous != name and not self.catalog.describe_file(previous)["problem"]:
+                back = self._load(previous)
+                if not back:
+                    print(f"Switched back. {Path(previous).name} is running again.", flush=True)
+                    self._set("failed", name, f"{label} did not start, so {Path(previous).name} is running again. "
+                                              f"Reason: {reason}")
+                else:
+                    self._set("failed", name, f"{label} did not start, and {Path(previous).name} could not be "
+                                              f"restarted ({back}). No model is running. Choose a model to start it.")
+            else:
+                self._set("failed", name, f"{label} did not start. No model is running. Reason: {reason}")
+        except (OSError, ValueError) as exc:
+            self._set("failed", name, f"The switch to {label} could not finish: {exc}")
+        finally:
+            self._switch_lock.release()
+
+
 def _ask(prompt: str) -> str:
     try:
         return input(prompt).strip()
@@ -158,6 +289,7 @@ def stamp() -> str:
 
 
 def main() -> int:
+    runner = None
     try:
         if port_in_use(MODEL_PORT):
             raise RuntimeError(f"Port {MODEL_PORT} is already in use. Close the previous model-server window and try again.")
@@ -167,45 +299,44 @@ def main() -> int:
         data_dir = default_data_dir()
         store = Store(data_dir / "local-ai.sqlite3")
         catalog = ModelCatalog(data_dir / SETTINGS_FILE, default_runtime_dir())
-        with make_server(store, LocalModel(model_url), APP_PORT, catalog) as app:
+        runner = ModelRunner(executable, catalog, model_url)
+        with make_server(store, LocalModel(model_url), APP_PORT, catalog, runner) as app:
             tried: set[str] = set()
             while True:
                 name, model_path = choose_model(catalog, tried)
                 ctx_size = catalog.context_choice()
                 print(f"Starting {model_path.name}. Keep this window open while you use Jason Local AI.", flush=True)
                 catalog.update(launched_model=name, last_launch={"model": name, "status": "starting", "at": stamp()})
-                process = subprocess.Popen(build_command(executable, model_path, name, ctx_size), cwd=executable.parent)
                 try:
-                    try:
-                        wait_for_model(process, LocalModel(model_url, timeout=1))
-                    except RuntimeError as exc:
-                        stop(process)
-                        catalog.update(last_launch={"model": name, "status": "failed", "at": stamp(), "message": str(exc)})
-                        print(f"{model_path.name} did not start: {exc}", flush=True)
-                        if ctx_size != CONTEXT_SIZES[0]:
-                            # A larger working memory may not fit this GPU. Go back to the standard size first.
-                            catalog.set_context(CONTEXT_SIZES[0])
-                            print(f"Trying {model_path.name} again with the standard working memory "
-                                  f"({CONTEXT_SIZES[0]:,} tokens).", flush=True)
-                            continue
-                        if os.getenv("LAI_MODEL_FILE", "").strip():
-                            raise
-                        tried.add(name)
-                        offer_fallback(catalog, name, tried)
+                    runner.start(name, model_path, ctx_size)
+                except RuntimeError as exc:
+                    catalog.update(last_launch={"model": name, "status": "failed", "at": stamp(), "message": str(exc)})
+                    print(f"{model_path.name} did not start: {exc}", flush=True)
+                    if ctx_size != CONTEXT_SIZES[0]:
+                        # A larger working memory may not fit this GPU. Go back to the standard size first.
+                        catalog.set_context(CONTEXT_SIZES[0])
+                        print(f"Trying {model_path.name} again with the standard working memory "
+                              f"({CONTEXT_SIZES[0]:,} tokens).", flush=True)
                         continue
-                    catalog.mark_working(name)
-                    catalog.update(last_launch={"model": name, "status": "ready", "at": stamp()})
-                    print(f"Jason Local AI is ready at {browser_url} using {model_path.name}", flush=True)
-                    webbrowser.open(browser_url)
-                    serve(app)
-                    return 0
-                finally:
-                    stop(process)
+                    if os.getenv("LAI_MODEL_FILE", "").strip():
+                        raise
+                    tried.add(name)
+                    offer_fallback(catalog, name, tried)
+                    continue
+                catalog.mark_working(name)
+                catalog.update(last_launch={"model": name, "status": "ready", "at": stamp()})
+                print(f"Jason Local AI is ready at {browser_url} using {model_path.name}", flush=True)
+                webbrowser.open(browser_url)
+                serve(app)
+                return 0
     except KeyboardInterrupt:
         print("\nJason Local AI stopped.")
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"Jason Local AI could not start: {exc}", file=sys.stderr)
         return 1
+    finally:
+        if runner is not None:
+            runner.close()
     return 0
 
 

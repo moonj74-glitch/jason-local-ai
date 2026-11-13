@@ -16,6 +16,7 @@ import socket
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 import urllib.error
@@ -330,6 +331,140 @@ class LauncherIntegrationTests(unittest.TestCase):
         self.assertEqual(self.catalog.context_choice(), 4096)
         self.assertEqual(FakeProcess.max_live, 1)
         self.assertEqual(self.catalog.load()["last_launch"]["status"], "ready")
+
+    def wait_switch(self, client, seconds=10):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            info = client.call("/api/models")
+            if info["switch"]["state"] != "switching":
+                return info
+            time.sleep(0.05)
+        self.fail("the model switch never finished")
+
+    def test_switch_now_changes_the_running_model_without_a_restart_and_keeps_data(self):
+        def during(client):
+            client.call("/api/projects", {"code": "BTS", "title": "Before the Story"})
+            client.call("/api/ledger", {"project_code": "BTS", "status": "accepted", "body": "Synthetic decision", "source": "Test"})
+            client.call("/api/sources", {"project_code": "BTS", "name": "Notes.md",
+                                         "file_base64": b64encode(b"Synthetic note").decode()})
+            client.call("/api/chat", {"project_code": "BTS", "prompt": "First"})
+            before = client.call("/api/project/BTS")
+            self.assertTrue(client.call("/api/models")["can_switch"])
+            self.assertEqual(client.call("/api/models/switch", {"file": OTHER})["switch"]["state"], "switching")
+            info = self.wait_switch(client)
+            self.assertEqual(info["switch"]["state"], "ready")
+            self.assertEqual(info["running"]["label"], OTHER)
+            self.assertEqual(info["next"]["file"], OTHER)
+            self.assertEqual(info["revert_to"], QWEN)
+            self.assertEqual(client.call("/api/chat", {"project_code": "BTS", "prompt": "Second"})["model"], OTHER)
+            after = client.call("/api/project/BTS")
+            self.assertEqual((after["project"], after["ledger"], after["sources"]),
+                             (before["project"], before["ledger"], before["sources"]))
+            self.assertEqual(after["messages"][:2], before["messages"])
+            self.assertEqual(len(after["messages"]), 4)
+
+        self.assertEqual(self.launch(during), 0)
+        self.assertEqual(self.launched(), [QWEN, OTHER])
+        self.assertTrue(self.processes[0].terminated, "the old model is stopped before the new one starts")
+        self.assertEqual(FakeProcess.max_live, 1, "never two model servers at once")
+        self.assertEqual(FakeProcess.live, 0, "the switched-to model stops when the app stops")
+        settings = self.catalog.load()
+        self.assertEqual((settings["next_model"], settings["last_working"], settings["launched_model"]), (OTHER, OTHER, OTHER))
+
+    def test_switch_to_a_model_that_fails_restarts_the_previous_one(self):
+        self.behaviour[OTHER] = "exit"
+
+        def during(client):
+            client.call("/api/models/switch", {"file": OTHER})
+            info = self.wait_switch(client)
+            self.assertEqual(info["switch"]["state"], "failed")
+            self.assertIn(f"{QWEN} is running again", info["switch"]["message"])
+            self.assertEqual(info["running"]["label"], QWEN)
+            self.assertEqual(info["next"]["file"], QWEN)
+            self.assertEqual(client.call("/api/chat", {"project_code": "GENERAL", "prompt": "Still there?"})["model"], QWEN)
+
+        self.assertEqual(self.launch(during), 0)
+        self.assertEqual(self.launched(), [QWEN, OTHER, QWEN])
+        self.assertEqual((FakeProcess.max_live, FakeProcess.live), (1, 0))
+
+    def test_switch_with_a_larger_working_memory_that_fails_uses_standard(self):
+        self.behaviour[OTHER] = lambda command: "ready" if command[command.index("--ctx-size") + 1] == "4096" else "exit"
+
+        def during(client):
+            client.call("/api/models/context", {"ctx_size": 8192})
+            client.call("/api/models/switch", {"file": OTHER})
+            info = self.wait_switch(client)
+            self.assertEqual((info["switch"]["state"], info["running"]["label"], info["context_next"]), ("ready", OTHER, 4096))
+
+        self.assertEqual(self.launch(during), 0)
+        self.assertEqual(self.launched(), [QWEN, OTHER, OTHER])
+        self.assertEqual(FakeProcess.max_live, 1)
+
+    def test_a_second_switch_is_refused_while_one_is_in_progress(self):
+        self.behaviour[OTHER] = "redirect"      # never reports ready
+
+        def during(client):
+            client.call("/api/models/switch", {"file": OTHER})
+            error = client.call("/api/models/switch", {"file": QWEN}, expected=400)
+            self.assertIn("already in progress", error["error"])
+            error = client.call("/api/chat", {"project_code": "GENERAL", "prompt": "Hello"}, expected=503)
+            self.assertIn("being switched", error["error"])
+            info = self.wait_switch(client)
+            self.assertEqual((info["switch"]["state"], info["running"]["label"]), ("failed", QWEN))
+
+        self.assertEqual(self.launch(during), 0)
+        self.assertEqual(self.launched(), [QWEN, OTHER, QWEN])
+        self.assertEqual((FakeProcess.max_live, FakeProcess.live), (1, 0))
+
+    def test_a_model_that_died_can_be_started_again_from_the_app(self):
+        def during(client):
+            self.processes[0].returncode = 1       # the model crashed
+            FakeProcess.live -= 1
+            client.call("/api/models/switch", {"file": QWEN})
+            info = self.wait_switch(client)
+            self.assertEqual((info["switch"]["state"], info["running"]["label"]), ("ready", QWEN))
+
+        self.assertEqual(self.launch(during), 0)
+        self.assertEqual(self.launched(), [QWEN, QWEN])
+        self.assertEqual((FakeProcess.max_live, FakeProcess.live), (1, 0))
+
+    def test_switching_is_off_when_lai_model_file_pins_the_model(self):
+        def during(client):
+            self.assertFalse(client.call("/api/models")["can_switch"])
+            error = client.call("/api/models/switch", {"file": OTHER}, expected=400)
+            self.assertIn("LAI_MODEL_FILE", error["error"])
+
+        with mock.patch.dict(os.environ, {"LAI_MODEL_FILE": str(self.runtime / QWEN)}):
+            self.assertEqual(self.launch(during), 0)
+        self.assertEqual(self.launched(), [QWEN])
+
+    def test_unusable_files_cannot_be_switched_to(self):
+        write_gguf(self.runtime / "Broken.gguf", truncate=True)
+
+        def during(client):
+            for name in ("Broken.gguf", "Missing.gguf", "../escape.gguf", ""):
+                client.call("/api/models/switch", {"file": name}, expected=400)
+            self.assertEqual(client.call("/api/models")["switch"]["state"], "idle")
+
+        self.assertEqual(self.launch(during), 0)
+        self.assertEqual(self.launched(), [QWEN])
+
+    def test_closing_the_app_during_a_switch_leaves_no_model_running(self):
+        self.behaviour[OTHER] = "redirect"      # still loading when the app closes
+        runners = []
+        real_runner = launcher.ModelRunner
+
+        def capture(*args):
+            runners.append(real_runner(*args))
+            return runners[-1]
+
+        with mock.patch.object(launcher, "ModelRunner", side_effect=capture):
+            self.assertEqual(self.launch(lambda client: client.call("/api/models/switch", {"file": OTHER})), 0)
+        runners[0].thread.join(10)
+        self.assertFalse(runners[0].thread.is_alive())
+        self.assertEqual(self.launched(), [QWEN, OTHER], "nothing may be started after the app has closed")
+        self.assertEqual(FakeProcess.live, 0)
+        self.assertEqual(runners[0].status()["state"], "failed")
 
     def test_missing_choice_offers_last_working_before_starting_anything(self):
         self.catalog.mark_working(QWEN)

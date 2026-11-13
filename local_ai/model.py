@@ -2,8 +2,11 @@
 
 from dataclasses import dataclass
 import hashlib
+import http.client
 import json
 import os
+import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -43,6 +46,7 @@ class Reply:
     text: str
     model_id: str
     truncated: bool = False        # the model stopped at its length limit
+    stopped: bool = False          # the person pressed Stop; text holds what had arrived
     history_dropped: int = 0       # earlier saved messages left out to fit
     prompt_tokens: int = 0         # planned size of what was sent
     context_tokens: int = 0        # the running model's context size
@@ -53,6 +57,38 @@ class Reply:
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
         raise ModelUnavailable("The local model attempted a redirect; it was refused.")
+
+
+class StreamControl:
+    """Lets another thread stop a reply that is being generated."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._connection: http.client.HTTPConnection | None = None
+        self.stopped = False
+
+    def attach(self, connection: http.client.HTTPConnection) -> None:
+        with self._lock:
+            self._connection = connection
+            stopped = self.stopped
+        if stopped:
+            self._shut(connection)
+
+    def stop(self) -> None:
+        with self._lock:
+            self.stopped = True
+            connection = self._connection
+        if connection is not None:
+            self._shut(connection)
+
+    @staticmethod
+    def _shut(connection: http.client.HTTPConnection) -> None:
+        # Closing the socket wakes a blocked read, and tells llama.cpp to stop generating.
+        try:
+            if connection.sock is not None:
+                connection.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 class LocalModel:
@@ -100,20 +136,24 @@ class LocalModel:
             raise
         except urllib.error.HTTPError as exc:
             # The server is running and said no. Pass its reason on instead of calling it unavailable.
-            raise self._rejection(exc) from exc
+            try:
+                raw = exc.read(65536)
+            except OSError:
+                raw = b""
+            finally:
+                exc.close()
+            raise self._rejection(exc.code, raw) from exc
         except (urllib.error.URLError, TimeoutError, OSError, ValueError, UnicodeError) as exc:
             raise ModelUnavailable(
                 f"The local model server at {self.base} is unavailable or returned an invalid response. "
                 "Start the downloaded llama.cpp server. No cloud fallback was used."
             ) from exc
 
-    def _rejection(self, exc: urllib.error.HTTPError) -> ModelRejected:
+    def _rejection(self, code: int, raw: bytes) -> ModelRejected:
         try:
-            detail = json.loads(exc.read(65536))
-        except (OSError, ValueError, UnicodeError):
+            detail = json.loads(raw)
+        except (ValueError, UnicodeError):
             detail = {}
-        finally:
-            exc.close()
         error = detail.get("error") if isinstance(detail, dict) else None
         if isinstance(error, dict):
             message, kind = str(error.get("message") or ""), str(error.get("type") or "")
@@ -125,9 +165,9 @@ class LocalModel:
             prompt_tokens, context_tokens = (n if isinstance(n, int) and not isinstance(n, bool) else None for n in numbers)
             return ModelRejected("This request is longer than the local model's working memory.",
                                  "context", prompt_tokens, context_tokens)
-        if exc.code == 503 and ("loading" in lowered or kind == "unavailable_error"):
+        if code == 503 and ("loading" in lowered or kind == "unavailable_error"):
             return ModelRejected("The local model is still loading. Wait a moment and send your message again.", "loading")
-        reason = " ".join(message.split())[:300] or f"HTTP {exc.code}"
+        reason = " ".join(message.split())[:300] or f"HTTP {code}"
         return ModelRejected(f"The local model server at {self.base} refused the request ({reason}). "
                              "No cloud fallback was used.")
 
@@ -192,8 +232,12 @@ class LocalModel:
         self._token_cache[key] = len(tokens)
         return len(tokens)
 
-    def reply(self, messages: list[dict]) -> Reply:
-        """Send [system, *history, user], leaving out the oldest history that does not fit."""
+    def reply(self, messages: list[dict], on_text=None, control: StreamControl | None = None) -> Reply:
+        """Send [system, *history, user], leaving out the oldest history that does not fit.
+
+        With `on_text`, the reply is streamed: on_text(piece) is called as text arrives, and
+        `control.stop()` from another thread ends it early with what had arrived.
+        """
         model_id = self.model_id()
         context_tokens, known = self.context_size()
 
@@ -205,7 +249,7 @@ class LocalModel:
         plan = Reply("", model_id, history_dropped=dropped, prompt_tokens=prompt_tokens,
                      context_tokens=context_tokens, context_known=known)
         try:
-            return self._complete(fitted, reply_room(context_tokens, prompt_tokens), plan)
+            return self._complete(fitted, reply_room(context_tokens, prompt_tokens), plan, on_text, control)
         except ModelRejected as exc:
             if exc.kind != "context":
                 raise
@@ -221,7 +265,7 @@ class LocalModel:
             raise too_large(fixed, context_tokens) from rejected
         plan.history_dropped, plan.prompt_tokens, plan.context_tokens = len(messages) - 2, fixed, context_tokens
         try:
-            return self._complete([system, user], reply_room(context_tokens, fixed), plan)
+            return self._complete([system, user], reply_room(context_tokens, fixed), plan, on_text, control)
         except ModelRejected as exc:
             if exc.kind != "context":
                 raise
@@ -231,8 +275,11 @@ class LocalModel:
     def chat(self, messages: list[dict]) -> str:
         return self.reply(messages).text
 
-    def _complete(self, messages: list[dict], max_tokens: int, plan: Reply) -> Reply:
+    def _complete(self, messages: list[dict], max_tokens: int, plan: Reply,
+                  on_text=None, control: StreamControl | None = None) -> Reply:
         model_id = plan.model_id
+        if on_text is not None:
+            return self._stream(messages, max_tokens, plan, on_text, control or StreamControl())
         result = self._json_request("/v1/chat/completions", {
             "model": model_id,
             "messages": messages,
@@ -259,10 +306,87 @@ class LocalModel:
             plan.truncated = choice.get("finish_reason") == "length"
             plan.tokens_per_second = round(speed, 1) if isinstance(speed, (int, float)) and speed > 0 else None
             return plan
-        if choice.get("finish_reason") == "length":
-            raise ModelUnavailable("The local model reached its output limit before giving an answer. "
-                                   "Restart it with Start Jason Local AI and try again.")
-        raise ModelUnavailable("The local model returned an empty reply. Try sending your message again.")
+        raise self._no_answer(choice.get("finish_reason"))
+
+    @staticmethod
+    def _no_answer(finish_reason) -> ModelUnavailable:
+        if finish_reason == "length":
+            return ModelUnavailable("The local model reached its output limit before giving an answer. "
+                                    "Restart it with Start Jason Local AI and try again.")
+        return ModelUnavailable("The local model returned an empty reply. Try sending your message again.")
+
+    def _stream(self, messages: list[dict], max_tokens: int, plan: Reply, on_text, control: StreamControl) -> Reply:
+        """Read llama.cpp's server-sent events directly: no proxy, and a redirect is refused."""
+        if control.stopped:
+            plan.stopped = True
+            return plan
+        body = json.dumps({"model": plan.model_id, "messages": messages, "stream": True,
+                           "max_tokens": max_tokens, "temperature": 0.5}).encode("utf-8")
+        connection = http.client.HTTPConnection("127.0.0.1", urlsplit(self.base).port, timeout=self.chat_timeout)
+        parts: list[str] = []
+        finish = None
+        finished = False
+        try:
+            connection.request("POST", "/v1/chat/completions", body=body,
+                               headers={"Content-Type": "application/json", "Accept": "text/event-stream"})
+            control.attach(connection)
+            response = connection.getresponse()
+            if 300 <= response.status < 400:
+                raise ModelUnavailable("The local model attempted a redirect; it was refused.")
+            if response.status != 200:
+                raise self._rejection(response.status, response.read(65536))
+            for raw_line in response:
+                line = raw_line.strip()
+                if not line.startswith(b"data:"):
+                    continue
+                data = line[5:].strip()
+                if data == b"[DONE]":
+                    finished = True
+                    break
+                event = json.loads(data)
+                if not isinstance(event, dict):
+                    continue
+                if event.get("error"):
+                    raise self._rejection(500, data)
+                timings = event.get("timings")
+                speed = timings.get("predicted_per_second") if isinstance(timings, dict) else None
+                if isinstance(speed, (int, float)) and speed > 0:
+                    plan.tokens_per_second = round(speed, 1)
+                choices = event.get("choices")
+                choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+                delta = choice.get("delta")
+                piece = delta.get("content") if isinstance(delta, dict) else None
+                if isinstance(piece, str) and piece:
+                    parts.append(piece)
+                    on_text(piece)
+                if choice.get("finish_reason"):
+                    finish = choice["finish_reason"]
+                    finished = True
+                if control.stopped:
+                    break
+        except ModelUnavailable:
+            if not control.stopped:
+                raise
+        except (OSError, http.client.HTTPException, ValueError, UnicodeError) as exc:
+            if not control.stopped:
+                raise ModelUnavailable(
+                    f"The local model server at {self.base} is unavailable or returned an invalid response. "
+                    "Start the downloaded llama.cpp server. No cloud fallback was used."
+                ) from exc
+        finally:
+            connection.close()
+        plan.text = "".join(parts).strip()
+        if control.stopped and not finished:
+            plan.stopped = True
+            return plan
+        if not finished:
+            raise ModelUnavailable("The local model stopped partway through its reply. Nothing was saved. "
+                                   "Send your message again.")
+        if not plan.text:
+            raise self._no_answer(finish)
+        self.last_model_id = plan.model_id
+        plan.truncated = finish == "length"
+        return plan
 
 
 def reply_room(context_tokens: int, prompt_tokens: int) -> int:

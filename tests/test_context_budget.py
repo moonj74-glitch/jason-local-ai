@@ -8,8 +8,10 @@ error shape. No GPU, no real model, synthetic text only.
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -32,6 +34,12 @@ class FakeLlamaCpp(BaseHTTPRequestHandler):
     loading = False
     finish_reason = "stop"
     model_id = "Fake-Q4_K_M.gguf"
+    reply_text = "A synthetic reply."
+    chunk_delay = 0.0         # seconds between streamed pieces
+    first_delay = 0.0         # seconds before the first streamed piece
+    die_after = None          # close the stream after this many pieces, without finishing
+    redirect_chat = ""        # answer a chat with a redirect to this address
+    aborted = False           # the client closed the stream before it finished
     chats = []
     tokenize_calls = 0
     rejected = 0
@@ -39,7 +47,8 @@ class FakeLlamaCpp(BaseHTTPRequestHandler):
     @classmethod
     def reset(cls, **settings):
         cls.n_ctx, cls.tokenize_ratio, cls.has_props, cls.loading, cls.finish_reason = 4096, 1.0, True, False, "stop"
-        cls.model_id = "Fake-Q4_K_M.gguf"
+        cls.model_id, cls.reply_text = "Fake-Q4_K_M.gguf", "A synthetic reply."
+        cls.chunk_delay, cls.first_delay, cls.die_after, cls.redirect_chat, cls.aborted = 0.0, 0.0, None, "", False
         cls.chats, cls.tokenize_calls, cls.rejected = [], 0, 0
         for name, value in settings.items():
             setattr(cls, name, value)
@@ -83,9 +92,47 @@ class FakeLlamaCpp(BaseHTTPRequestHandler):
                                       "message": "the request exceeds the available context size, try increasing it",
                                       "n_prompt_tokens": prompt_tokens, "n_ctx": cls.n_ctx}})
             return
+        if cls.redirect_chat:
+            self.send_response(302)
+            self.send_header("Location", cls.redirect_chat)
+            self.end_headers()
+            return
         cls.chats.append(body)
-        self.send(200, {"choices": [{"message": {"content": "A synthetic reply."}, "finish_reason": cls.finish_reason}],
+        if body.get("stream"):
+            self.stream_reply()
+            return
+        self.send(200, {"choices": [{"message": {"content": cls.reply_text}, "finish_reason": cls.finish_reason}],
                         "timings": {"predicted_per_second": 51.26}})
+
+    def stream_reply(self):
+        """llama.cpp's server-sent events: one piece per event, then a finish event and [DONE]."""
+        cls = FakeLlamaCpp
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def event(data):
+            self.wfile.write(b"data: " + (data if isinstance(data, bytes) else json.dumps(data).encode()) + b"\n\n")
+            self.wfile.flush()
+
+        try:
+            event({"choices": [{"index": 0, "finish_reason": None, "delta": {"role": "assistant", "content": None}}]})
+            waited = 0.0
+            while waited < cls.first_delay:
+                time.sleep(0.05)
+                waited += 0.05
+                event({"choices": []})      # keep-alive, so a closed client is noticed while "thinking"
+            for number, piece in enumerate(re.findall(r"\S+\s*", cls.reply_text), 1):
+                if cls.die_after is not None and number > cls.die_after:
+                    return
+                event({"choices": [{"index": 0, "finish_reason": None, "delta": {"content": piece}}]})
+                if cls.chunk_delay:
+                    time.sleep(cls.chunk_delay)
+            event({"choices": [{"index": 0, "finish_reason": cls.finish_reason, "delta": {}}],
+                   "timings": {"predicted_per_second": 51.26}})
+            event(b"[DONE]")
+        except OSError:
+            cls.aborted = True
 
 
 class FitContextTests(unittest.TestCase):

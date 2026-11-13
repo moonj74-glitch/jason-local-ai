@@ -2,7 +2,7 @@
 
 An early, inspectable Windows-first local AI application for Jason Moon.
 
-**Current status:** v0.1.4 candidate (APPv3 0.1.2, the model picker, Vibe's fixes, working-memory handling and a Windows self-check; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
+**Current status:** v0.1.5 candidate (APPv3 0.1.2, the model picker, Vibe's fixes, working-memory handling, a Windows self-check, replies that appear as they are written, and model switching without a restart; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
 
 ## What it already does
 
@@ -34,22 +34,26 @@ This launcher uses the RTX 4070 as `CUDA0` and runs Qwen in direct-answer mode. 
 ### Choose or switch models
 
 1. Keep each `.gguf` model file in the model folder. By default that is the same `Desktop\LOCAL AI` folder (or `LAI_RUNTIME_DIR`); another folder can be saved in the app under **Model → Model folder**.
-2. The app's right-hand **Model** panel shows what is **Running now**, what starts at **Next launch**, and the **Last working** model. Until you choose, the next launch is `Qwen3.5-4B-Q4_K_M.gguf`.
-3. Pick an installed model and select **Use this model on next launch**. Files that cannot be used (vision projectors, unfinished downloads, non-GGUF files, later parts of split models) are listed but disabled, with the reason.
-4. Press Ctrl+C in the Jason Local AI window (or close it), then double-click **Start Jason Local AI.cmd**. The panel and status pill show the new model's file name, and each reply records which model answered.
-5. **Switch back to …** returns the next launch to the most recent other model that worked. If a chosen model is missing, unusable, exits, or never reports ready, the launcher says why and offers the last working model with a single Enter.
+2. The app's right-hand **Model** panel shows what is **Running now**, the **Last working** model and the running model's **Working memory**. Until you choose, the app starts `Qwen3.5-4B-Q4_K_M.gguf`.
+3. Pick an installed model and select **Switch to this model now**. The app stops the running model, starts the other one and shows **Switching to …** until it is ready, usually about as long as starting the app. You do not close anything. Files that cannot be used (vision projectors, unfinished downloads, non-GGUF files, later parts of split models) are listed but disabled, with the reason.
+4. If the new model will not load, the app starts the previous model again and says why. **Switch back to … now** returns to the most recent other model that worked.
+5. The chosen model is also the one that starts next time. If it is missing or fails at startup, the launcher window says why and offers the last working model with a single Enter.
 
-The choice is stored in `model-settings.json` beside `local-ai.sqlite3` in the data folder. Choosing a model never changes projects, documents, instructions, chats or the ledger. Every model starts with the same launcher flags (`--device CUDA0 --gpu-layers 99 --reasoning off --ctx-size 4096`). Setting precedence: `LAI_MODEL_FILE` overrides the app's choice (the app shows a warning); `LAI_SERVER_EXE` overrides the CUDA folder search; `LAI_RUNTIME_DIR` changes the default folder.
+A model is never switched while a reply is being written; press **Stop** first. Only one model runs at a time. The choice is stored in `model-settings.json` beside `local-ai.sqlite3` in the data folder. Choosing a model never changes projects, documents, instructions, chats or the ledger. Every model starts with the same launcher flags (`--device CUDA0 --gpu-layers 99 --reasoning off`, and `--ctx-size 4096` unless a larger working memory is chosen). Setting precedence: `LAI_MODEL_FILE` overrides the app's choice and turns off in-app switching (the app shows a warning); `LAI_SERVER_EXE` overrides the CUDA folder search; `LAI_RUNTIME_DIR` changes the default folder. When the app is started manually (`py -3 -m local_ai` with a separate model server), the panel saves the choice for the next launch instead.
+
+### Replies and the Stop button
+
+A reply appears as the model writes it. While it is being written, **Send** becomes **Stop**: pressing it ends the reply, tells the model to stop working, and keeps what had already arrived as the saved reply. If you stop before any text arrives, nothing is saved and your message stays in the box. If the model fails partway through a reply, the partial text is removed and nothing is saved.
 
 ### Check the app on this computer
 
-Close Jason Local AI, then double-click **Check Jason Local AI.cmd**. It runs the automated tests, finds the runtime, model files and GPU, starts the chosen model the same way the launcher does, sends synthetic messages to the model and through the app, stops the model, and saves one report in the `reports` folder beside the app (it opens in Notepad). Upload that file to Claude Code or ChatGPT. The check uses an empty temporary data folder: it does not open your database or change the saved model choice, and the report contains no chat or document text. Your home folder is written as `~`.
+Close Jason Local AI, then double-click **Check Jason Local AI.cmd**. It runs the automated tests, finds the runtime, model files and GPU, starts the chosen model the same way the launcher does, sends synthetic messages to the model and through the app (including a streamed reply and a Stop), stops the model, and saves one report in the `reports` folder beside the app (it opens in Notepad). Upload that file to Claude Code or ChatGPT. The check uses an empty temporary data folder: it does not open your database or change the saved model choice, and the report contains no chat or document text. Your home folder is written as `~`.
 
 ### Working memory
 
 A model can hold a limited amount of text at once (its context, counted in tokens; a token is about three-quarters of a word). The app asks the running model for its size, counts what it is about to send, and leaves out the oldest saved messages that do not fit. They stay saved, and the app tells you when it happens. A message whose own excerpt is too long is refused with the reason and nothing is sent. Replies have room for about 750 words; a reply that reaches the limit is marked so you can send “continue”.
 
-The launcher starts the model with 4,096 tokens, as in APPv3. **Model → Working memory** offers 8,192 and 16,384 for the next start. Larger sizes use more GPU memory and are untested on the laptop; if a larger size will not load, the launcher returns to 4,096 on the same model.
+The launcher starts the model with 4,096 tokens, as in APPv3. **Model → Working memory** offers 8,192 and 16,384 for the next start or model switch. Larger sizes use more GPU memory and are untested on the laptop; if a larger size will not load, the launcher returns to 4,096 on the same model.
 
 ### Compare models on synthetic prompts
 

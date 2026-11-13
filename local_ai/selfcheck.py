@@ -14,6 +14,7 @@ paths is written as "~".
 """
 
 from datetime import datetime
+import http.client
 import json
 import os
 from pathlib import Path
@@ -195,6 +196,31 @@ def post_json(url: str, body: dict | None = None, headers: dict | None = None, t
         raise RuntimeError(f"HTTP {exc.code}: {detail}" if detail else f"HTTP {exc.code}") from exc
 
 
+def stream_chat(port: int, token: str, prompt: str, request_id: str, stop_after: int | None = None) -> tuple[int, dict]:
+    """A streamed chat through the app. Returns (pieces received, final event). Optionally presses Stop."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=300)
+    headers = {"Content-Type": "application/json", "X-LAI-Token": token}
+    try:
+        connection.request("POST", "/api/chat/stream", headers=headers, body=json.dumps(
+            {"project_code": "GENERAL", "prompt": prompt, "evidence": "", "request_id": request_id}))
+        response = connection.getresponse()
+        if response.status != 200:
+            raise RuntimeError(f"HTTP {response.status}: {json.loads(response.read()).get('error', '')}")
+        pieces, final = 0, {}
+        for line in response:
+            event = json.loads(line)
+            if event["type"] == "delta":
+                pieces += 1
+                if stop_after and pieces == stop_after:
+                    post_json(f"http://127.0.0.1:{port}/api/chat/stop", {"request_id": request_id},
+                              {"X-LAI-Token": token}, timeout=10)
+            else:
+                final = event
+        return pieces, final
+    finally:
+        connection.close()
+
+
 def check_model_answers(report: Report, model: LocalModel, expected_name: str, requested_ctx: int | None) -> None:
     lines: list[str] = []
     running = model.describe(timeout=5)
@@ -270,6 +296,29 @@ def check_app(report: Report, model_url: str, model_dir: Path | None) -> None:
                 report.result(name, PASS if reply["answer"] and saved == 2 else FAIL,
                               f"answered by {reply['model']}, exchange saved in the temporary folder")
             except (RuntimeError, KeyError, OSError) as exc:
+                report.result(name, FAIL, str(exc))
+            name = "Reply appears while it is written (streaming)"
+            try:
+                pieces, final = stream_chat(app.server_port, token, "Write three sentences about a lighthouse keeper.",
+                                            "selfcheck-stream")
+                ok = final.get("type") == "done" and pieces > 1 and bool(final.get("answer"))
+                report.result(name, PASS if ok else FAIL,
+                              f"{pieces} pieces" if ok else f"{pieces} pieces; {final.get('error') or 'the reply did not finish'}")
+            except (RuntimeError, OSError, ValueError, KeyError) as exc:
+                report.result(name, FAIL, str(exc))
+            name = "Stop button ends a reply"
+            try:
+                started = time.monotonic()
+                pieces, final = stream_chat(app.server_port, token, "Write a detailed 400-word story about a lighthouse keeper.",
+                                            "selfcheck-stop", stop_after=5)
+                seconds = time.monotonic() - started
+                if final.get("stopped"):
+                    report.result(name, PASS, f"stopped after {pieces} pieces in {seconds:.1f} s; what had arrived was saved")
+                elif final.get("type") == "done":
+                    report.result(name, SKIPPED, f"the reply finished in {pieces} pieces before Stop could act")
+                else:
+                    report.result(name, FAIL, final.get("error") or "no final event")
+            except (RuntimeError, OSError, ValueError, KeyError) as exc:
                 report.result(name, FAIL, str(exc))
             name = "Long document conversation fits the working memory"
             try:

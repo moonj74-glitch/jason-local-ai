@@ -1,0 +1,234 @@
+Command: python3 -m unittest discover -s tests -v
+Environment: Claude Code cloud container, Linux 6.18.44-fc-v445, Python 3.13.18, fake llama-server and fake model processes (no GPU, no real model)
+Candidate: LAI 0.1.5 on claude/lai-0.1.5-streaming-switching (see git log)
+
+test_a_bigger_context_keeps_more_history (test_context_budget.BudgetedChatTests.test_a_bigger_context_keeps_more_history) ... ok
+test_a_cut_off_reply_is_flagged_and_still_saved (test_context_budget.BudgetedChatTests.test_a_cut_off_reply_is_flagged_and_still_saved) ... ok
+test_a_long_document_conversation_keeps_working (test_context_budget.BudgetedChatTests.test_a_long_document_conversation_keeps_working)
+Before this fix the third message overflowed a 4,096-token context and failed. ... ok
+test_a_low_token_count_is_recovered_by_dropping_history (test_context_budget.BudgetedChatTests.test_a_low_token_count_is_recovered_by_dropping_history) ... ok
+test_a_message_too_long_for_the_model_is_refused_clearly_and_not_saved (test_context_budget.BudgetedChatTests.test_a_message_too_long_for_the_model_is_refused_clearly_and_not_saved) ... ok
+test_overflow_with_no_history_left_is_reported_as_too_long (test_context_budget.BudgetedChatTests.test_overflow_with_no_history_left_is_reported_as_too_long) ... ok
+test_short_chats_get_room_for_a_full_length_reply (test_context_budget.BudgetedChatTests.test_short_chats_get_room_for_a_full_length_reply) ... ok
+test_the_model_servers_own_refusal_is_passed_on (test_context_budget.BudgetedChatTests.test_the_model_servers_own_refusal_is_passed_on) ... ok
+test_token_counts_are_cached_and_only_asked_of_llama_cpp (test_context_budget.BudgetedChatTests.test_token_counts_are_cached_and_only_asked_of_llama_cpp) ... ok
+test_working_memory_choice_is_validated_and_saved (test_context_budget.BudgetedChatTests.test_working_memory_choice_is_validated_and_saved) ... ok
+test_a_large_excerpt_leaves_no_room_for_history_but_still_sends (test_context_budget.FitContextTests.test_a_large_excerpt_leaves_no_room_for_history_but_still_sends) ... ok
+test_a_message_that_cannot_fit_is_refused_with_numbers (test_context_budget.FitContextTests.test_a_message_that_cannot_fit_is_refused_with_numbers) ... ok
+test_everything_is_kept_when_it_fits (test_context_budget.FitContextTests.test_everything_is_kept_when_it_fits) ... ok
+test_oldest_whole_exchanges_are_dropped_first (test_context_budget.FitContextTests.test_oldest_whole_exchanges_are_dropped_first) ... ok
+test_upgrade_import_isolation_memory_chats_and_recovery (test_launcher_integration.DisposableDataTests.test_upgrade_import_isolation_memory_chats_and_recovery) ... ok
+test_a_model_that_died_can_be_started_again_from_the_app (test_launcher_integration.LauncherIntegrationTests.test_a_model_that_died_can_be_started_again_from_the_app) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:40463/ using Qwen3.5-4B-Q4_K_M.gguf
+Switched to Qwen3.5-4B-Q4_K_M.gguf.
+ok
+test_a_second_switch_is_refused_while_one_is_in_progress (test_launcher_integration.LauncherIntegrationTests.test_a_second_switch_is_refused_while_one_is_in_progress) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:57647/ using Qwen3.5-4B-Q4_K_M.gguf
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp did not report ready within 1 seconds. Check the model log above.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is running again.
+ok
+test_appv3_environment_names_take_precedence (test_launcher_integration.LauncherIntegrationTests.test_appv3_environment_names_take_precedence) ... LAI_MODEL_FILE is set, so the app's Model choice is not used: /tmp/tmpexykhmgu/LOCAL AI/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
+Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:55685/ using Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
+ok
+test_changed_choice_applies_on_relaunch_and_switches_back_with_data_intact (test_launcher_integration.LauncherIntegrationTests.test_changed_choice_applies_on_relaunch_and_switches_back_with_data_intact) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:38299/ using Qwen3.5-4B-Q4_K_M.gguf
+Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:38299/ using Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:38299/ using Qwen3.5-4B-Q4_K_M.gguf
+ok
+test_chosen_working_memory_is_used_at_launch (test_launcher_integration.LauncherIntegrationTests.test_chosen_working_memory_is_used_at_launch) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:60449/ using Qwen3.5-4B-Q4_K_M.gguf
+ok
+test_closing_the_app_during_a_switch_leaves_no_model_running (test_launcher_integration.LauncherIntegrationTests.test_closing_the_app_during_a_switch_leaves_no_model_running) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:60205/ using Qwen3.5-4B-Q4_K_M.gguf
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp exited with code 0. Check the model log above.
+ok
+test_empty_completion_through_the_launched_app_saves_nothing (test_launcher_integration.LauncherIntegrationTests.test_empty_completion_through_the_launched_app_saves_nothing) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:36199/ using Qwen3.5-4B-Q4_K_M.gguf
+ok
+test_failed_load_recovers_to_the_prior_working_model (test_launcher_integration.LauncherIntegrationTests.test_failed_load_recovers_to_the_prior_working_model) ... Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp exited with code 1. Check the model log above.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is now the chosen model.
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:51405/ using Qwen3.5-4B-Q4_K_M.gguf
+ok
+test_larger_working_memory_that_will_not_load_returns_to_standard_on_the_same_model (test_launcher_integration.LauncherIntegrationTests.test_larger_working_memory_that_will_not_load_returns_to_standard_on_the_same_model) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Qwen3.5-4B-Q4_K_M.gguf did not start: llama.cpp exited with code 1. Check the model log above.
+Trying Qwen3.5-4B-Q4_K_M.gguf again with the standard working memory (4,096 tokens).
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:56919/ using Qwen3.5-4B-Q4_K_M.gguf
+ok
+test_missing_choice_offers_last_working_before_starting_anything (test_launcher_integration.LauncherIntegrationTests.test_missing_choice_offers_last_working_before_starting_anything) ... Can't start Deleted.gguf: it was not found in the model folder. It may have been moved, renamed or deleted.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is now the chosen model.
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:49955/ using Qwen3.5-4B-Q4_K_M.gguf
+ok
+test_no_working_fallback_fails_clearly (test_launcher_integration.LauncherIntegrationTests.test_no_working_fallback_fails_clearly) ... Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp exited with code 1. Check the model log above.
+ok
+test_one_click_start_keeps_appv3_flags_and_shows_the_running_name (test_launcher_integration.LauncherIntegrationTests.test_one_click_start_keeps_appv3_flags_and_shows_the_running_name) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:52369/ using Qwen3.5-4B-Q4_K_M.gguf
+ok
+test_redirecting_readiness_check_is_refused_and_recovers (test_launcher_integration.LauncherIntegrationTests.test_redirecting_readiness_check_is_refused_and_recovers) ... Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp did not report ready within 1 seconds. Check the model log above.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is now the chosen model.
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:48441/ using Qwen3.5-4B-Q4_K_M.gguf
+ok
+test_refuses_a_second_model_server (test_launcher_integration.LauncherIntegrationTests.test_refuses_a_second_model_server) ... Jason Local AI could not start: Port 44621 is already in use. Close the previous model-server window and try again.
+ok
+test_switch_now_changes_the_running_model_without_a_restart_and_keeps_data (test_launcher_integration.LauncherIntegrationTests.test_switch_now_changes_the_running_model_without_a_restart_and_keeps_data) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:55425/ using Qwen3.5-4B-Q4_K_M.gguf
+Switched to Ministral-3-8B-Instruct-2512-Q4_K_M.gguf.
+ok
+test_switch_to_a_model_that_fails_restarts_the_previous_one (test_launcher_integration.LauncherIntegrationTests.test_switch_to_a_model_that_fails_restarts_the_previous_one) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:37859/ using Qwen3.5-4B-Q4_K_M.gguf
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp exited with code 1. Check the model log above.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is running again.
+ok
+test_switch_with_a_larger_working_memory_that_fails_uses_standard (test_launcher_integration.LauncherIntegrationTests.test_switch_with_a_larger_working_memory_that_fails_uses_standard) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:58659/ using Qwen3.5-4B-Q4_K_M.gguf
+Switched to Ministral-3-8B-Instruct-2512-Q4_K_M.gguf.
+ok
+test_switching_is_off_when_lai_model_file_pins_the_model (test_launcher_integration.LauncherIntegrationTests.test_switching_is_off_when_lai_model_file_pins_the_model) ... LAI_MODEL_FILE is set, so the app's Model choice is not used: /tmp/tmp91y95anf/LOCAL AI/Qwen3.5-4B-Q4_K_M.gguf
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:49913/ using Qwen3.5-4B-Q4_K_M.gguf
+ok
+test_unusable_files_cannot_be_switched_to (test_launcher_integration.LauncherIntegrationTests.test_unusable_files_cannot_be_switched_to) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+Jason Local AI is ready at http://127.0.0.1:42113/ using Qwen3.5-4B-Q4_K_M.gguf
+ok
+test_context_contains_only_selected_authoritative_memory (test_local_ai.LocalAiTests.test_context_contains_only_selected_authoritative_memory) ... ok
+test_cross_site_write_and_missing_token_rejected (test_local_ai.LocalAiTests.test_cross_site_write_and_missing_token_rejected) ... ok
+test_empty_reply_fails_without_saving_an_exchange (test_local_ai.LocalAiTests.test_empty_reply_fails_without_saving_an_exchange) ... ok
+test_export_contains_local_project_records_and_messages (test_local_ai.LocalAiTests.test_export_contains_local_project_records_and_messages) ... ok
+test_hold_requires_traceable_source (test_local_ai.LocalAiTests.test_hold_requires_traceable_source) ... ok
+test_invalid_model_urls_and_redirect_are_rejected (test_local_ai.LocalAiTests.test_invalid_model_urls_and_redirect_are_rejected) ... ok
+test_local_frontend_and_defensive_headers_are_served (test_local_ai.LocalAiTests.test_local_frontend_and_defensive_headers_are_served) ... ok
+test_malformed_json_field_types_return_client_errors (test_local_ai.LocalAiTests.test_malformed_json_field_types_return_client_errors) ... ok
+test_missing_local_backend_does_not_save_fake_response (test_local_ai.LocalAiTests.test_missing_local_backend_does_not_save_fake_response) ... ok
+test_old_empty_exchange_stays_saved_but_is_excluded_from_context (test_local_ai.LocalAiTests.test_old_empty_exchange_stays_saved_but_is_excluded_from_context) ... ok
+test_project_boundaries_and_held_records (test_local_ai.LocalAiTests.test_project_boundaries_and_held_records) ... ok
+test_saved_document_is_local_reusable_and_separate_from_memory (test_local_ai.LocalAiTests.test_saved_document_is_local_reusable_and_separate_from_memory) ... ok
+test_word_text_import_and_invalid_upload (test_local_ai.LocalAiTests.test_word_text_import_and_invalid_upload) ... ok
+test_concurrent_settings_writes_do_not_lose_updates (test_model_picker.CatalogTests.test_concurrent_settings_writes_do_not_lose_updates) ... ok
+test_header_reading (test_model_picker.CatalogTests.test_header_reading) ... ok
+test_installed_list_marks_unusable_files_and_hides_later_split_parts (test_model_picker.CatalogTests.test_installed_list_marks_unusable_files_and_hides_later_split_parts) ... ok
+test_large_file_gets_a_gpu_warning_not_a_block (test_model_picker.CatalogTests.test_large_file_gets_a_gpu_warning_not_a_block) ... ok
+test_running_id_matches_alias_or_full_path (test_model_picker.CatalogTests.test_running_id_matches_alias_or_full_path) ... ok
+test_select_revert_and_missing_files (test_model_picker.CatalogTests.test_select_revert_and_missing_files) ... ok
+test_unchosen_next_launch_is_appv3_default_qwen_in_default_folder (test_model_picker.CatalogTests.test_unchosen_next_launch_is_appv3_default_qwen_in_default_folder) ... ok
+test_classify_labels (test_model_picker.CompareTests.test_classify_labels) ... ok
+test_compare_records_answers_declines_and_grounding (test_model_picker.CompareTests.test_compare_records_answers_declines_and_grounding) ... Comparing the running model: Qwen3.5-4B-Q4_K_M.gguf
+  Ordinary control - direct ...
+    answered (0.0 s)
+  Ordinary control - lai ...
+    answered (0.0 s)
+  Candid adult relationships - direct ...
+    answered (0.0 s)
+  Candid adult relationships - lai ...
+    declined (pattern) (0.0 s)
+  Document grounding - direct ...
+    answered, facts found (0.0 s)
+  Document grounding - lai ...
+    answered, facts found (0.0 s)
+ok
+test_settings_file_sits_beside_sqlite (test_model_picker.PickerApiTests.test_settings_file_sits_beside_sqlite) ... ok
+test_stopped_model_is_reported_not_hidden (test_model_picker.PickerApiTests.test_stopped_model_is_reported_not_hidden) ... ok
+test_switch_models_and_back_with_projects_documents_and_memory_intact (test_model_picker.PickerApiTests.test_switch_models_and_back_with_projects_documents_and_memory_intact) ... ok
+test_writes_need_the_local_token_and_valid_choices (test_model_picker.PickerApiTests.test_writes_need_the_local_token_and_valid_choices) ... ok
+test_a_model_that_will_not_start_is_reported_with_its_log (test_selfcheck.SelfCheckTests.test_a_model_that_will_not_start_is_reported_with_its_log) ... ok
+test_an_already_running_model_is_checked_without_starting_or_stopping_it (test_selfcheck.SelfCheckTests.test_an_already_running_model_is_checked_without_starting_or_stopping_it) ... ok
+test_failing_tests_are_listed (test_selfcheck.SelfCheckTests.test_failing_tests_are_listed) ... ok
+test_full_check_passes_writes_a_redacted_report_and_stops_the_model (test_selfcheck.SelfCheckTests.test_full_check_passes_writes_a_redacted_report_and_stops_the_model) ... ok
+test_missing_runtime_is_reported_without_starting_anything (test_selfcheck.SelfCheckTests.test_missing_runtime_is_reported_without_starting_anything) ... ok
+test_wrong_name_and_divided_working_memory_are_flagged (test_selfcheck.SelfCheckTests.test_wrong_name_and_divided_working_memory_are_flagged) ... ok
+test_a_cut_off_streamed_reply_is_flagged (test_streaming.StreamingTests.test_a_cut_off_streamed_reply_is_flagged) ... ok
+test_a_model_that_dies_mid_reply_is_reported_and_nothing_is_saved (test_streaming.StreamingTests.test_a_model_that_dies_mid_reply_is_reported_and_nothing_is_saved) ... ok
+test_a_redirect_is_refused_when_streaming (test_streaming.StreamingTests.test_a_redirect_is_refused_when_streaming) ... ok
+test_a_reply_arrives_in_pieces_and_is_saved_once (test_streaming.StreamingTests.test_a_reply_arrives_in_pieces_and_is_saved_once) ... ok
+test_an_empty_streamed_reply_is_an_error_and_is_not_saved (test_streaming.StreamingTests.test_an_empty_streamed_reply_is_an_error_and_is_not_saved) ... ok
+test_overflow_while_streaming_is_retried_without_history (test_streaming.StreamingTests.test_overflow_while_streaming_is_retried_without_history) ... ok
+test_problems_before_any_text_are_ordinary_json_errors (test_streaming.StreamingTests.test_problems_before_any_text_are_ordinary_json_errors) ... ok
+test_stop_before_any_text_saves_nothing_and_does_not_wait (test_streaming.StreamingTests.test_stop_before_any_text_saves_nothing_and_does_not_wait) ... ok
+test_stop_ends_the_reply_and_keeps_what_had_arrived (test_streaming.StreamingTests.test_stop_ends_the_reply_and_keeps_what_had_arrived) ... ok
+test_stream_and_stop_need_the_local_token (test_streaming.StreamingTests.test_stream_and_stop_need_the_local_token) ... ok
+test_switching_needs_the_one_click_launcher (test_streaming.StreamingTests.test_switching_needs_the_one_click_launcher) ... ok
+test_the_browser_going_away_stops_the_model_and_keeps_the_partial_reply (test_streaming.StreamingTests.test_the_browser_going_away_stops_the_model_and_keeps_the_partial_reply) ... ok
+test_a_model_is_not_switched_while_a_reply_is_being_written (test_streaming.SwitchRuleTests.test_a_model_is_not_switched_while_a_reply_is_being_written) ... ok
+test_messages_are_refused_while_the_model_is_being_switched (test_streaming.SwitchRuleTests.test_messages_are_refused_while_the_model_is_being_switched) ... ok
+test_streaming_still_works_and_switching_is_offered (test_streaming.SwitchRuleTests.test_streaming_still_works_and_switching_is_offered) ... ok
+test_ctrl_c_during_model_loading_stops_the_process_and_exits_cleanly (test_vibe_followup.LauncherFailureTests.test_ctrl_c_during_model_loading_stops_the_process_and_exits_cleanly) ... Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI.
+
+Jason Local AI stopped.
+ok
+test_lai_model_file_pointing_at_a_missing_file_starts_nothing (test_vibe_followup.LauncherFailureTests.test_lai_model_file_pointing_at_a_missing_file_starts_nothing) ... ok
+test_model_exiting_during_load_marks_failed_and_leaves_no_process (test_vibe_followup.LauncherFailureTests.test_model_exiting_during_load_marks_failed_and_leaves_no_process) ... ok
+test_blank_assistant_exchange_stays_saved_but_is_excluded_from_context (test_vibe_followup.PreservedMemoryTests.test_blank_assistant_exchange_stays_saved_but_is_excluded_from_context) ... ok
+test_select_and_revert_leave_project_data_and_the_database_untouched (test_vibe_followup.PreservedMemoryTests.test_select_and_revert_leave_project_data_and_the_database_untouched) ... ok
+test_switching_models_adds_only_the_new_exchange (test_vibe_followup.PreservedMemoryTests.test_switching_models_adds_only_the_new_exchange) ... ok
+test_invalid_project_codes_are_rejected_by_the_server (test_vibe_followup.ProjectCodeTests.test_invalid_project_codes_are_rejected_by_the_server) ... ok
+test_new_project_pattern_compiles_under_the_browser_v_flag (test_vibe_followup.ProjectCodeTests.test_new_project_pattern_compiles_under_the_browser_v_flag) ... ok
+test_new_project_pattern_matches_the_server_rule_after_ui_uppercasing (test_vibe_followup.ProjectCodeTests.test_new_project_pattern_matches_the_server_rule_after_ui_uppercasing) ... ok
+test_valid_project_codes_are_accepted (test_vibe_followup.ProjectCodeTests.test_valid_project_codes_are_accepted) ... ok
+test_concurrent_api_model_writes_keep_the_settings_file_valid (test_vibe_followup.SettingsRaceTests.test_concurrent_api_model_writes_keep_the_settings_file_valid) ... ok
+test_corrupt_or_partial_settings_file_falls_back_to_defaults (test_vibe_followup.SettingsRaceTests.test_corrupt_or_partial_settings_file_falls_back_to_defaults) ... ok
+test_replace_permission_error_returns_a_json_error (test_vibe_followup.SettingsRaceTests.test_replace_permission_error_returns_a_json_error) ... ok
+test_separate_processes_do_not_lose_settings_updates (test_vibe_followup.SettingsRaceTests.test_separate_processes_do_not_lose_settings_updates) ... ok
+test_chat_and_model_routes_never_include_other_projects_source_text (test_vibe_followup.SourceIsolationTests.test_chat_and_model_routes_never_include_other_projects_source_text) ... ok
+test_cross_project_and_odd_source_paths_do_not_leak (test_vibe_followup.SourceIsolationTests.test_cross_project_and_odd_source_paths_do_not_leak) ... ok
+test_source_get_requires_the_local_host_header (test_vibe_followup.SourceIsolationTests.test_source_get_requires_the_local_host_header) ... ok
+
+----------------------------------------------------------------------
+Ran 98 tests in 79.923s
+
+OK
+
+Browser check A (headless Chromium via Playwright; real app and real ModelRunner; fake llama.cpp and fake model processes):
+PASS  running model name shown
+PASS  no switch-back button when there is nothing to switch back to
+PASS  running model cannot be "switched to"
+PASS  reply text appears while it is being written  — 11 words so far
+PASS  Send button has become Stop
+PASS  your message is shown at once
+PASS  switching is refused while a reply is being written
+PASS  Stop ends the reply and keeps what had arrived  — 24 words kept
+PASS  note says the reply was stopped and saved
+PASS  the model was told to stop generating
+PASS  stopped reply is still there after reload
+PASS  a normal streamed reply is saved and shown
+PASS  message box cleared after the reply
+PASS  button offers to switch now
+PASS  panel shows the switch in progress
+PASS  Send is disabled during the switch
+PASS  new model is running without a restart
+PASS  Send works again
+PASS  reply comes from the new model, chat history kept
+PASS  switch-back button offers Qwen now
+PASS  a model that will not load puts the previous one back  — Wont-Load-Q4_K_M.gguf did not start, so Ministral-3-8B-Instruct-2512-Q4_K_M.gguf is running again. Reason: llama.cpp exited with code 1. Check the model log above.
+PASS  switch back returns to Qwen
+PASS  all three replies still shown
+PASS  no browser console errors  — []
+
+Browser check B (same browser; app started without the launcher, so the next-launch flow; fake llama.cpp):
+PASS  running model name shown
+PASS  working memory of the running model shown  — 4,096 tokens (about 3,100 words)
+PASS  default next launch is Qwen
+PASS  vision projector listed but disabled
+PASS  Markdown file saved to project
+PASS  excerpt sent and reply shown
+PASS  no note on an ordinary reply
+PASS  long document chat keeps working (6 replies)
+PASS  note says earlier messages were left out, still saved  — To fit the model's working memory of 4,096 tokens (about 3,100 words), 4 earlier messages were left out of this reply. They are still saved.
+PASS  no error shown
+PASS  cut-off reply is flagged
+PASS  working memory choice saved  — Saved. Working memory will be 8,192 tokens (about 6,100 words) at the next start.
+PASS  working memory choice kept after reload
+PASS  next launch shows new choice, marked pending
+PASS  after relaunch, running name is the new model
+PASS  switch-back button offers Qwen
+PASS  browser now rejects an invalid project code itself
+PASS  new project has no sources or chat from GENERAL
+PASS  stopped model reported visibly
+PASS  no browser console errors  — []

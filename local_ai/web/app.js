@@ -1,7 +1,8 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const state = { token: "", projects: [], current: "GENERAL", busy: false, sourceMaxBytes: 0, models: null };
+const state = { token: "", projects: [], current: "GENERAL", busy: false, sourceMaxBytes: 0, models: null,
+  requestId: "", switching: false, switchTimer: 0 };
 const ledgerDrafts = new Map();
 let projectRequest = 0;
 let openedSource;
@@ -255,32 +256,128 @@ $("message").addEventListener("keydown", (event) => {
   if (!event.repeat && !state.busy) $("chat-form").requestSubmit();
 });
 
+function newRequestId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return `r-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+// Reads the reply as it is written: one JSON object per line, "delta" pieces then "done" or "error".
+async function streamChat(body, onDelta) {
+  const response = await fetch("/api/chat/stream", {
+    method: "POST", cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-LAI-Token": state.token },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try { message = (await response.json()).error || message; } catch (_error) { /* keep the status text */ }
+    throw new Error(message);
+  }
+  let final = null;
+  const handle = (line) => {
+    if (!line.trim()) return;
+    const event = JSON.parse(line);
+    if (event.type === "delta") onDelta(event.text);
+    else if (event.type === "error") throw new Error(event.error);
+    else if (event.type === "done") final = event;
+  };
+  if (response.body && response.body.getReader) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf("\n")) >= 0) {
+        handle(buffer.slice(0, index));
+        buffer = buffer.slice(index + 1);
+      }
+    }
+    handle(buffer + decoder.decode());
+  } else {
+    for (const line of (await response.text()).split("\n")) handle(line);
+  }
+  if (!final) throw new Error("The reply ended unexpectedly. Check the Jason Local AI window.");
+  return final;
+}
+
+function setSending(on) {
+  $("send").textContent = on ? "Stop ■" : "Send ↗";
+  $("send").classList.toggle("stop-button", on);
+  $("send").disabled = !on && state.switching;
+}
+
+async function stopReply() {
+  if (!state.requestId) return;
+  $("send").disabled = true;
+  try { await api("/api/chat/stop", { request_id: state.requestId }); }
+  catch (_error) { /* the reply may already have finished */ }
+  finally { if (state.busy) $("send").disabled = false; }
+}
+
+// While a reply is being written, the Send button is the Stop button.
+$("send").addEventListener("click", (event) => {
+  if (!state.busy) return;
+  event.preventDefault();
+  stopReply();
+});
+
 $("chat-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (state.busy) return;
   const prompt = $("message").value.trim();
   if (!prompt) return;
   state.busy = true;
-  $("send").disabled = true;
-  $("send").textContent = "Thinking…";
+  state.requestId = newRequestId();
+  setSending(true);
   $("error").hidden = true;
+  $("chat-note").hidden = true;
   const currentCode = state.current;
+  const evidence = $("evidence-text").value;
+  const container = $("messages");
+  if (container.querySelector(".empty-state")) container.replaceChildren();
+  const pendingUser = bubble("user", evidence.trim() ? `${prompt}\n\n[Supplied evidence]\n${evidence.trim()}` : prompt);
+  const pendingReply = bubble("assistant", "…");
+  pendingReply.classList.add("pending");
+  container.append(pendingUser, pendingReply);
+  container.scrollTop = container.scrollHeight;
+  const content = pendingReply.querySelector(".content");
+  let text = "";
+  const discardPending = () => {
+    pendingUser.remove();
+    pendingReply.remove();
+    if (!container.children.length) renderMessages([]);
+  };
   try {
-    $("chat-note").hidden = true;
-    const reply = await api("/api/chat", { project_code: currentCode, prompt, evidence: $("evidence-text").value });
-    await selectProjectAfterChat(currentCode);
-    chatNote(reply);
-    status(`Replied: ${(reply.model || "local model").split("/").pop()}`, "ok");
+    const reply = await streamChat({ project_code: currentCode, prompt, evidence, request_id: state.requestId }, (piece) => {
+      const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+      text += piece;
+      content.textContent = text;
+      if (nearBottom) container.scrollTop = container.scrollHeight;
+    });
+    if (reply.answer) {
+      await selectProjectAfterChat(currentCode);
+      chatNote(reply);
+      status(reply.stopped ? "Stopped" : `Replied: ${(reply.model || "local model").split("/").pop()}`, "ok");
+    } else {
+      discardPending();
+      $("chat-note").textContent = "Stopped before any reply arrived. Nothing was saved.";
+      $("chat-note").hidden = false;
+      status("Stopped", "ok");
+    }
     refreshModels();
   } catch (error) {
+    discardPending();
     $("error").textContent = error.message;
     $("error").hidden = false;
     status("No local reply", "error");
     refreshModels();
   } finally {
     state.busy = false;
-    $("send").disabled = false;
-    $("send").textContent = "Send ↗";
+    state.requestId = "";
+    setSending(false);
   }
 });
 
@@ -290,6 +387,7 @@ function tokensText(tokens) {
 
 function chatNote(reply) {
   const notes = [];
+  if (reply.stopped) notes.push("You stopped this reply. What had arrived is saved.");
   if (reply.truncated) notes.push("This reply reached the length limit. Send “continue” to get the rest.");
   if (reply.history_dropped) {
     const size = reply.context_tokens ? ` of ${tokensText(reply.context_tokens)}` : "";
@@ -365,12 +463,23 @@ function renderModels(info) {
   const runningName = running.ok ? (running.label || running.id) : "";
   $("model-running").textContent = runningName || "No model responding";
   $("model-running").className = running.ok ? "running" : "not-running";
-  if (running.ok) status(`Running: ${runningName}`, "ok");
-  else status("Local model not responding", "error");
+  const change = info.switch;
+  const switching = Boolean(change && change.state === "switching");
+  state.switching = switching;
+  if (switching) {
+    const target = change.target.split("/").pop();
+    $("model-running").textContent = `Switching to ${target}…`;
+    $("model-running").className = "switching";
+    if (!state.busy) status(`Switching to ${target}…`, "");
+  } else if (!state.busy) {
+    if (running.ok) status(`Running: ${runningName}`, "ok");
+    else status("Local model not responding", "error");
+  }
+  if (!state.busy) $("send").disabled = switching;
 
   const next = info.next;
   let nextText = next ? next.label : "Not chosen yet";
-  if (next && info.next_differs) nextText += " (takes effect next launch)";
+  if (next && info.next_differs) nextText += info.can_switch ? " (not running yet)" : " (takes effect next launch)";
   else if (next && running.ok) nextText += " (same as running)";
   $("model-next").textContent = nextText;
   $("model-last").textContent = info.last_working ? info.last_working.split("/").pop() : "None recorded yet";
@@ -380,12 +489,18 @@ function renderModels(info) {
   if (next && next.problem) alerts.push(`The model chosen for next launch, ${next.label}, ${next.problem}`);
   const launch = info.last_launch;
   if (launch && launch.status === "failed") alerts.push(`${launch.model.split("/").pop()} did not start at the last launch (${launch.at}).`);
-  if (!running.ok && running.error) alerts.push(running.error);
+  if (change && change.state === "failed") alerts.push(change.message);
+  if (!running.ok && running.error && !switching) alerts.push(running.error);
   $("model-alert").textContent = alerts.join(" ");
   $("model-alert").hidden = !alerts.length;
 
-  $("model-revert").hidden = !info.revert_to;
-  if (info.revert_to) $("model-revert").textContent = `Switch back to ${info.revert_to.split("/").pop()}`;
+  const canRevert = Boolean(info.revert_to) && !(info.can_switch && running.ok && info.revert_to === running.file);
+  $("model-revert").hidden = !canRevert;
+  $("model-revert").disabled = switching;
+  if (canRevert) $("model-revert").textContent = `Switch back to ${info.revert_to.split("/").pop()}${info.can_switch ? " now" : ""}`;
+  $("model-howto").textContent = info.can_switch
+    ? "Switching stops the running model and starts the other one. It takes about as long as starting the app. Projects, documents and memory are not changed."
+    : "Your choice takes effect at the next start: press Ctrl+C in the Jason Local AI window (or close it), then double-click Start Jason Local AI.cmd. Projects, documents and memory are not changed.";
 
   $("model-context-now").textContent = running.ok && running.context_tokens ? tokensText(running.context_tokens) : "Not reported";
   const contextSelect = $("model-context");
@@ -432,7 +547,40 @@ function describeChoice() {
   if (item.problem) parts.push(`Cannot be used: it ${item.problem}`);
   if (item.warning) parts.push(`Note: it ${item.warning}`);
   $("model-detail").textContent = parts.join(" · ");
-  $("model-save").disabled = Boolean(item.problem) || (info.next && info.next.file === item.file);
+  const save = $("model-save");
+  if (info.can_switch) {
+    const running = info.running || {};
+    const isRunning = running.ok && running.file === item.file;
+    save.textContent = isRunning ? "This model is running" : (running.ok ? "Switch to this model now" : "Start this model now");
+    save.disabled = Boolean(item.problem) || isRunning || state.switching;
+  } else {
+    save.textContent = "Use this model on next launch";
+    save.disabled = Boolean(item.problem) || (info.next && info.next.file === item.file);
+  }
+}
+
+async function switchModel(file) {
+  if (state.busy) {
+    modelNote("Wait for the current reply to finish, or press Stop, before switching models.", true);
+    return;
+  }
+  const info = await api("/api/models/switch", { file });
+  renderModels(info);
+  modelNote(info.switch.message);
+  pollSwitch();
+}
+
+// A switch runs in the background; check once a second until it has finished.
+function pollSwitch(attempt = 0) {
+  clearTimeout(state.switchTimer);
+  state.switchTimer = setTimeout(async () => {
+    let info;
+    try { info = await api("/api/models"); }
+    catch (_error) { if (attempt < 600) pollSwitch(attempt + 1); return; }
+    renderModels(info);
+    if (info.switch && info.switch.state === "switching") { if (attempt < 600) pollSwitch(attempt + 1); return; }
+    if (info.switch) modelNote(info.switch.message, info.switch.state === "failed");
+  }, 1000);
 }
 
 async function refreshModels() {
@@ -443,6 +591,7 @@ async function refreshModels() {
 $("model-choice").addEventListener("change", describeChoice);
 $("model-save").addEventListener("click", async () => {
   try {
+    if (state.models && state.models.can_switch) { await switchModel($("model-choice").value); return; }
     const info = await api("/api/models/select", { file: $("model-choice").value });
     renderModels(info);
     modelNote(info.next_differs
@@ -452,6 +601,7 @@ $("model-save").addEventListener("click", async () => {
 });
 $("model-revert").addEventListener("click", async () => {
   try {
+    if (state.models && state.models.can_switch) { await switchModel(state.models.revert_to); return; }
     const info = await api("/api/models/revert", {});
     renderModels(info);
     modelNote(`Saved. ${info.next.label} will start the next time you double-click Start Jason Local AI.cmd.`);
@@ -461,7 +611,7 @@ $("model-context").addEventListener("change", async () => {
   try {
     const info = await api("/api/models/context", { ctx_size: Number($("model-context").value) });
     renderModels(info);
-    modelNote(`Saved. Working memory will be ${tokensText(info.context_next)} at the next start.`);
+    modelNote(`Saved. Working memory will be ${tokensText(info.context_next)} at the next start${info.can_switch ? " or model switch" : ""}.`);
   } catch (error) { modelNote(error.message, true); refreshModels(); }
 });
 $("model-folder-save").addEventListener("click", async () => {
@@ -493,6 +643,7 @@ $("project-form").addEventListener("submit", async (event) => {
     $("model-address").textContent = `Local model server: ${bootstrap.local_model}`;
     await selectProject("GENERAL");
     await refreshModels();
+    if (state.switching) pollSwitch();
   } catch (error) {
     $("error").textContent = `Could not initialize local app: ${error.message}`;
     $("error").hidden = false;

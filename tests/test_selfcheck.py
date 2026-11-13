@@ -32,7 +32,7 @@ class SelfCheckTests(unittest.TestCase):
         self.settings = self.data / SETTINGS_FILE
         ModelCatalog(self.settings, self.runtime).update(next_model=QWEN, last_working=QWEN)
         self.settings_digest = hashlib.sha256(self.settings.read_bytes()).hexdigest()
-        FakeLlamaCpp.reset(model_id=QWEN)
+        FakeLlamaCpp.reset(model_id=QWEN, reply_text="A synthetic reply of " + "many " * 60 + "words.", chunk_delay=0.005)
         FakeProcess.live = FakeProcess.max_live = 0
         llama = ThreadingHTTPServer(("127.0.0.1", 0), FakeLlamaCpp)
         threading.Thread(target=llama.serve_forever, daemon=True).start()
@@ -91,12 +91,13 @@ class SelfCheckTests(unittest.TestCase):
                      "NVIDIA GPU visible", "Start the model", "Model reports its file name (--alias)",
                      "Model reports its working memory", "Model counts tokens (/tokenize)", "Short direct answer",
                      "Speed on a longer answer", "Message through the app",
+                     "Reply appears while it is written (streaming)", "Stop button ends a reply",
                      "Long document conversation fits the working memory", "Stop the model cleanly"):
             self.assertEqual(self.status(text, name), "PASS", name)
-        self.assertIn("13 passed, 0 failed, 0 skipped", text)
+        self.assertIn("15 passed, 0 failed, 0 skipped", text)
         self.assertIn("77 tests in 12.345 s", text)
         self.assertIn("--device CUDA0 --gpu-layers 99 --reasoning off", text)
-        self.assertIn("earlier messages left out: [0, 0, 4]", text)
+        self.assertIn("earlier messages left out: [0, 0, 8]", text)
         self.assertIn("offloaded 33/33 layers", text)
         self.assertIn("mmproj-F16.gguf", text)
         self.assertIn("3,120 MiB used of 8,188 MiB", text)
