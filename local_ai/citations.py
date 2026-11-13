@@ -1,0 +1,78 @@
+"""Check a reply's quotations and saved-source numbers against the excerpts sent with the question.
+
+This is a mechanical check, not a judgment of accuracy. It flags:
+  - quoted passages that do not appear in the supplied excerpts, and
+  - "saved source #N" references that were not among the supplied excerpts.
+A paraphrase cannot be checked this way, and a found quote can still be misused.
+"""
+
+import re
+
+from .search import fold
+
+
+EVIDENCE_MARKER = "\n\n[Supplied evidence]\n"
+_QUOTE = re.compile(r"[\"“”]([^\"“”\n]{12,600})[\"“”]")
+_SOURCE_REF = re.compile(r"\b(?:saved\s+)?source\s*#\s*(\d+)\b", re.IGNORECASE)
+_ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…|\[\s*\.\.\.\s*\])\s*")
+
+
+def split_user_message(content: str) -> tuple[str, str]:
+    """A saved user message is the prompt, then the evidence after a fixed marker."""
+    prompt, marker, evidence = content.partition(EVIDENCE_MARKER)
+    return prompt, evidence if marker else ""
+
+
+def normalize(text: str) -> str:
+    text = fold(text)
+    text = re.sub(r"[‘’`´]", "'", text)
+    text = re.sub(r"[‐-―−]", "-", text)
+    text = re.sub(r"[^\w'\- ]+", " ", text)
+    return " ".join(text.split())
+
+
+def quote_found(quote: str, evidence_normal: str) -> bool:
+    """True when every part of the quote (split at ellipses) appears in the evidence, in order."""
+    position = 0
+    parts = [normalize(part) for part in _ELLIPSIS.split(quote)]
+    parts = [part for part in parts if part]
+    if not parts:
+        return True
+    for part in parts:
+        found = evidence_normal.find(part, position)
+        if found < 0:
+            return False
+        position = found + len(part)
+    return True
+
+
+def check(answer: str, evidence: str) -> dict:
+    """Returns {"status": "none" | "ok" | "warning" | "unchecked", "quotes": [...], "sources": [...], "summary": str}."""
+    quotes = [match.group(1).strip() for match in _QUOTE.finditer(answer)]
+    quotes = [quote for quote in dict.fromkeys(quotes) if len(quote.split()) >= 3]
+    cited = list(dict.fromkeys(int(number) for number in _SOURCE_REF.findall(answer)))
+    if not quotes and not cited:
+        return {"status": "none", "quotes": [], "sources": [], "summary": ""}
+    if not evidence.strip():
+        return {"status": "unchecked", "quotes": [{"text": quote, "found": None} for quote in quotes],
+                "sources": [{"id": number, "found": None} for number in cited],
+                "summary": "This reply quotes or cites sources, but no excerpt was sent with the question, "
+                           "so nothing could be checked."}
+    evidence_normal = normalize(evidence)
+    supplied = {int(number) for number in _SOURCE_REF.findall(evidence)}
+    quote_results = [{"text": quote, "found": quote_found(quote, evidence_normal)} for quote in quotes]
+    source_results = [{"id": number, "found": number in supplied} for number in cited]
+    missing_quotes = sum(1 for item in quote_results if not item["found"])
+    missing_sources = [item["id"] for item in source_results if not item["found"]]
+    parts = []
+    if quote_results:
+        parts.append(f"{len(quote_results) - missing_quotes} of {len(quote_results)} quotation"
+                     f"{'s' if len(quote_results) != 1 else ''} found in the supplied excerpts")
+    if missing_sources:
+        parts.append("cites saved source " + ", ".join(f"#{number}" for number in missing_sources)
+                     + ", which was not supplied")
+    elif source_results:
+        parts.append("every saved-source number it cites was supplied")
+    status = "warning" if missing_quotes or missing_sources else "ok"
+    return {"status": status, "quotes": quote_results, "sources": source_results,
+            "summary": "Citation check: " + "; ".join(parts) + "."}

@@ -2,7 +2,7 @@
 
 An early, inspectable Windows-first local AI application for Jason Moon.
 
-**Current status:** v0.1.5 candidate (APPv3 0.1.2, the model picker, Vibe's fixes, working-memory handling, a Windows self-check, replies that appear as they are written, and model switching without a restart; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
+**Current status:** v0.1.6 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, and backup and restore; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
 
 ## What it already does
 
@@ -103,6 +103,34 @@ Files are read one at a time, up to 8 MiB and 1,000,000 extracted characters. Ch
 
 To move to another computer, stop LAI and copy `local-ai.sqlite3` (and `model-settings.json`, if you want the model choice too) from the old data folder to the data folder on the new computer. This carries your projects, instructions, notes, chats, and saved source text. Copy your original files separately if you want those too. Install the app and a compatible local model runtime on the new computer before launching it.
 
+### Chats
+
+Each project can hold several chats. **New chat** (top of the page) starts an empty one; the list beside it switches between them, newest first, each named from its first message. Only the current chat is sent to the model. Accepted decisions, holds and project instructions apply to every chat in the project. Messages from before 0.1.6 are gathered into one chat called **Earlier chat**.
+
+### Formatted replies, Copy and Regenerate
+
+Replies show headings, lists, bold, tables, quotations and code as formatted text. The app builds them from the reply's text and never runs anything in it. **Copy** under a reply puts its original text on the clipboard. **Regenerate** under the last reply asks the model again with the same message and excerpts; the new reply takes its place on screen, and the earlier one stays in your data (it is in exports and backups, marked hidden) instead of being deleted.
+
+### Change a memory record
+
+Each record in the decision ledger has **Change**. You can move it between proposed, accepted, held and superseded, or reword it. Accepting, holding, or rewording an accepted record or hold needs a source or approval reference for that change. Every change keeps the earlier status, wording and reference under the record's **History**. The model still cannot change any record.
+
+### Find passages in saved sources
+
+Under **Sources and excerpts**, type words and choose **Find**, or choose **Find passages for my message** to search with what you have typed. The app searches only this project's saved sources and shows up to five passages, best first, with the words that matched (word endings are matched too, so “reopen” finds “reopened”). Nothing is added to a message unless you choose **Add to chat**. Search is by words, not meaning: a passage that says the same thing in other words may not be found.
+
+### Citation check
+
+Under a reply that quotes text or cites a saved source number, a short line reports how many quotations were found in the excerpts sent with that question, and lists any that were not. It also flags a “saved source #N” that was not among the excerpts. It is a mechanical check: it cannot judge paraphrases or whether a found quote is used fairly.
+
+### What the model was told
+
+**Preview what will be sent** shows, before sending, exactly what the model would receive for your draft: the app's instructions (with this project's instructions and accepted records), the earlier messages that fit, and your message with its excerpts, plus the token counts. Nothing is sent. **What the model was told** shows the same for the last reply in this chat. That record is kept in memory only and is cleared when Jason Local AI stops.
+
+### Backups and restore
+
+**Backups and restore** (left side) makes a complete copy of your projects, chats, memory records, record history and saved sources in a `backups` folder inside your data folder, and lists the backups with their contents. **Restore** replaces all current data with a backup, after first making a backup of the current data, so a restore can itself be undone. A backup can also be downloaded. To move to another computer, copy a backup file into that computer's `backups` folder and restore it there. The model choice is not part of a backup.
+
 ## Run automated tests in the source folder
 
 ```cmd
@@ -114,12 +142,12 @@ The tests use a fake local model endpoint; **they do not benchmark the RTX 4070 
 ## Project behavior and limitations
 
 - You enter the source and status of decisions directly. The model cannot modify the ledger using a chat message.
-- The data model currently records entries by addition. It has no reviewed correction/acceptance workflow or provenance verification yet; do not treat a typed source as independently verified.
+- Memory records can be accepted, held, superseded or reworded by you, with each change kept in the record's history. There is no provenance verification; do not treat a typed source as independently verified.
 - Historical chats are retained per project. The most recent messages that fit the model's working memory (up to 40) are supplied as context; older ones need later retrieval work.
-- Pasted source text is provided for the model to reason about, but citation verification is not implemented. A citation in a generated answer is **not yet mechanically checked**.
-- Document import is manual. There is no automatic indexing, LoRA training, agent command execution, automatic tools, speech, image, or video implementation.
+- Supplied excerpts are provided for the model to reason about. Quotations and saved-source numbers in a reply are checked mechanically against those excerpts; paraphrases and the fairness of a quotation are **not** checked.
+- Document import is manual. Saved sources are split into passages for word search within their project; nothing is added to a message unless you choose it. There is no meaning-based (embedding) search, LoRA training, agent command execution, automatic tools, speech, image, or video implementation.
 - The interface is for a single trusted local computer. Loopback binding does not provide user authentication against another local process.
-- JSON export is a manual backup/export format, with no importer in v0.1. Keep the original SQLite database and your separate source files when moving computers.
+- JSON export is a readable export with no importer; use **Backups and restore** for backups you can restore. Keep your original source files separately when moving computers.
 - No desktop installer is provided. No permanent Windows system settings, firewall rules, automatic updates, or downloads are changed by this code.
 
 ## Privacy verification still required on Windows

@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const state = { token: "", projects: [], current: "GENERAL", busy: false, sourceMaxBytes: 0, models: null,
-  requestId: "", switching: false, switchTimer: 0 };
+  requestId: "", switching: false, switchTimer: 0, conversation: null, ledger: [], ledgerChanges: [] };
 const ledgerDrafts = new Map();
 let projectRequest = 0;
 let openedSource;
@@ -49,15 +49,225 @@ function projectButtons() {
   }
 }
 
-function bubble(role, text) {
+// ---- Formatted replies. Built from DOM nodes only: model text is never parsed as HTML. ----
+function textNode(text) { return document.createTextNode(text); }
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function wrapInline(tag, inner) {
+  const node = document.createElement(tag);
+  node.append(...inlineNodes(inner));
+  return node;
+}
+
+const INLINE_RULES = [
+  { re: /`([^`\n]+)`/, make: (m) => element("code", m[1]) },
+  { re: /\*\*(?=\S)([^\n]*?\S)\*\*/, make: (m) => wrapInline("strong", m[1]) },
+  { re: /__(?=\S)([^\n]*?\S)__/, make: (m) => wrapInline("strong", m[1]) },
+  { re: /\*(?=[^\s*])([^*\n]*?[^\s*])\*/, make: (m) => wrapInline("em", m[1]) },
+  { re: /(?<![\p{L}\p{N}_])_(?=[^\s_])([^_\n]*?[^\s_])_(?![\p{L}\p{N}_])/u, make: (m) => wrapInline("em", m[1]) },
+  { re: /\[([^\]\n]+)\]\(([^)\s]+)\)/, make: (m) => [textNode(`${m[1]} (`), element("span", m[2], "link-text"), textNode(")")] },
+];
+
+function inlineNodes(text) {
+  const nodes = [];
+  let rest = text;
+  while (rest) {
+    let best = null;
+    for (const rule of INLINE_RULES) {
+      const match = rule.re.exec(rest);
+      if (match && (!best || match.index < best.match.index)) best = { rule, match };
+    }
+    if (!best) { nodes.push(textNode(rest)); break; }
+    if (best.match.index) nodes.push(textNode(rest.slice(0, best.match.index)));
+    const made = best.rule.make(best.match);
+    nodes.push(...(Array.isArray(made) ? made : [made]));
+    rest = rest.slice(best.match.index + best.match[0].length);
+  }
+  return nodes;
+}
+
+function linesInto(node, text) {
+  text.split("\n").forEach((line, index) => {
+    if (index) node.append(document.createElement("br"));
+    node.append(...inlineNodes(line));
+  });
+}
+
+const LIST_ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+function makeList(items) {
+  const base = items[0].indent;
+  const list = document.createElement(items[0].ordered ? "ol" : "ul");
+  if (items[0].ordered && items[0].number > 1) list.start = items[0].number;
+  let index = 0;
+  while (index < items.length) {
+    const li = document.createElement("li");
+    linesInto(li, items[index].text);
+    let next = index + 1;
+    while (next < items.length && items[next].indent > base) next += 1;
+    if (next > index + 1) li.append(makeList(items.slice(index + 1, next)));
+    list.append(li);
+    index = next;
+  }
+  return list;
+}
+
+function tableCells(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+}
+
+function renderMarkdown(text) {
+  const root = document.createDocumentFragment();
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  let paragraph = [];
+  const flush = () => {
+    if (!paragraph.length) return;
+    const p = document.createElement("p");
+    linesInto(p, paragraph.join("\n"));
+    root.append(p);
+    paragraph = [];
+  };
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = line.match(/^\s*(```|~~~)/);
+    if (fence) {
+      flush();
+      const code = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith(fence[1])) code.push(lines[i++]);
+      i += 1;
+      const pre = document.createElement("pre");
+      pre.append(element("code", code.join("\n")));
+      root.append(pre);
+      continue;
+    }
+    if (!line.trim()) { flush(); i += 1; continue; }
+    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/);
+    if (heading) {
+      flush();
+      const node = document.createElement(["h3", "h4", "h5"][Math.min(heading[1].length, 3) - 1]);
+      node.append(...inlineNodes(heading[2]));
+      root.append(node);
+      i += 1;
+      continue;
+    }
+    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); root.append(document.createElement("hr")); i += 1; continue; }
+    if (/^\s*>/.test(line)) {
+      flush();
+      const quoted = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) quoted.push(lines[i++].replace(/^\s*>\s?/, ""));
+      const block = document.createElement("blockquote");
+      block.append(renderMarkdown(quoted.join("\n")));
+      root.append(block);
+      continue;
+    }
+    if (TABLE_ROW.test(line) && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1])) {
+      flush();
+      const table = document.createElement("table");
+      const head = table.createTHead().insertRow();
+      for (const cell of tableCells(line)) { const th = document.createElement("th"); th.append(...inlineNodes(cell)); head.append(th); }
+      const body = table.createTBody();
+      i += 2;
+      while (i < lines.length && TABLE_ROW.test(lines[i])) {
+        const row = body.insertRow();
+        for (const cell of tableCells(lines[i++])) row.insertCell().append(...inlineNodes(cell));
+      }
+      const scroller = element("div", undefined, "table-scroll");
+      scroller.append(table);
+      root.append(scroller);
+      continue;
+    }
+    if (LIST_ITEM.test(line)) {
+      flush();
+      const items = [];
+      while (i < lines.length) {
+        const match = lines[i].match(LIST_ITEM);
+        if (match) {
+          items.push({ indent: match[1].replace(/\t/g, "    ").length, ordered: /\d/.test(match[2]),
+                       number: parseInt(match[2], 10) || 1, text: match[3] });
+          i += 1;
+        } else if (items.length && lines[i].trim() && /^\s+/.test(lines[i])) {
+          items[items.length - 1].text += `\n${lines[i].trim()}`;
+          i += 1;
+        } else break;
+      }
+      root.append(makeList(items));
+      continue;
+    }
+    paragraph.push(line);
+    i += 1;
+  }
+  flush();
+  return root;
+}
+
+async function copyText(text, button) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (_error) {
+    const area = element("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+  button.textContent = "Copied";
+  setTimeout(() => { button.textContent = "Copy"; }, 1500);
+}
+
+function citationBadge(check) {
+  const box = element("details", undefined, `citation ${check.status}`);
+  box.append(element("summary", check.summary));
+  const missing = check.quotes.filter((quote) => quote.found === false);
+  if (missing.length) {
+    const list = element("ul");
+    for (const quote of missing) list.append(element("li", `Not found in the excerpts: “${quote.text}”`));
+    box.append(list);
+  }
+  box.append(element("p", "This is a mechanical check of quotations and saved-source numbers. It cannot check paraphrases.", "helper"));
+  return box;
+}
+
+function bubble(role, text, options = {}) {
   const card = document.createElement("article");
   card.className = `bubble ${role === "user" ? "user" : "assistant"}`;
   const label = document.createElement("small");
   label.textContent = role === "user" ? "YOU" : "LOCAL AI";
   const content = document.createElement("div");
   content.className = "content";
-  content.textContent = role === "assistant" && !text.trim() ? "No reply was recorded." : text;
+  if (role === "assistant" && !text.trim()) content.textContent = "No reply was recorded.";
+  else if (role === "assistant" && options.formatted) { content.classList.add("formatted"); content.append(renderMarkdown(text)); }
+  else content.textContent = text;
   card.append(label, content);
+  if (role === "assistant" && options.actions && text.trim()) {
+    const check = options.message && options.message.citation_check;
+    if (check && check.status !== "none") card.append(citationBadge(check));
+    const actions = element("div", undefined, "bubble-actions");
+    const copy = element("button", "Copy", "link-button");
+    copy.type = "button";
+    copy.addEventListener("click", () => copyText(text, copy));
+    actions.append(copy);
+    if (options.isLast) {
+      const again = element("button", "Regenerate", "link-button");
+      again.type = "button";
+      again.title = "Ask the model again. The current reply is replaced on screen and kept in your data.";
+      again.addEventListener("click", regenerate);
+      actions.append(again);
+    }
+    card.append(actions);
+  }
   return card;
 }
 
@@ -74,12 +284,47 @@ function renderMessages(messages) {
     section.append(icon, heading, sub);
     container.append(section);
   } else {
-    for (const message of messages) container.append(bubble(message.role, message.content));
+    const lastIndex = messages.length - 1;
+    messages.forEach((message, index) => {
+      container.append(bubble(message.role, message.content, {
+        formatted: true, actions: true, message, isLast: index === lastIndex && message.role === "assistant",
+      }));
+    });
   }
   container.scrollTop = container.scrollHeight;
 }
 
-function renderLedger(entries) {
+function renderConversations(conversations, currentId) {
+  const select = $("conversation");
+  select.replaceChildren();
+  if (!conversations.length) select.append(new Option("New chat", ""));
+  for (const chat of conversations) {
+    const count = Math.ceil(chat.message_count / 2);
+    const when = (chat.last_at || chat.created_at || "").slice(0, 10);
+    select.append(new Option(`${chat.title} · ${count} message${count === 1 ? "" : "s"}${when ? ` · ${when}` : ""}`, String(chat.id)));
+  }
+  select.value = currentId ? String(currentId) : "";
+}
+
+async function loadChat(code, conversationId, clearComposer = false) {
+  const query = conversationId ? `?conversation=${encodeURIComponent(conversationId)}` : "";
+  const detail = await api(`/api/project/${encodeURIComponent(code)}${query}`);
+  if (state.current !== code) return detail;
+  state.conversation = detail.conversation_id;
+  renderConversations(detail.conversations, detail.conversation_id);
+  renderMessages(detail.messages);
+  if (clearComposer) {
+    $("message").value = "";
+    $("evidence-text").value = "";
+    $("search-results").replaceChildren();
+    $("source-status").textContent = "";
+  }
+  return detail;
+}
+
+function renderLedger(entries, changes = []) {
+  state.ledger = entries;
+  state.ledgerChanges = changes;
   const list = $("ledger");
   list.replaceChildren();
   if (!entries.length) {
@@ -93,10 +338,66 @@ function renderLedger(entries) {
     const label = document.createElement("span"); label.className = "label"; label.textContent = item.status.toUpperCase();
     const body = document.createElement("p"); body.textContent = item.body;
     const source = document.createElement("small"); source.textContent = item.source ? `Source: ${item.source}` : "No reference recorded";
-    card.append(label, body, source);
+    const change = element("button", "Change", "link-button");
+    change.type = "button";
+    change.addEventListener("click", () => openLedgerEditor(item));
+    card.append(label, body, source, change);
+    const history = changes.filter((entry) => entry.entry_id === item.id);
+    if (history.length) {
+      const details = element("details", undefined, "ledger-history");
+      details.append(element("summary", `History (${history.length} change${history.length === 1 ? "" : "s"})`));
+      for (const entry of [...history].reverse()) {
+        const row = element("div", undefined, "ledger-change");
+        const what = entry.from_status !== entry.to_status
+          ? `${entry.from_status} → ${entry.to_status}` : "wording changed";
+        row.append(element("strong", `${entry.created_at.slice(0, 16).replace("T", " ")} · ${what}`));
+        if (entry.reference) row.append(element("span", `Reference: ${entry.reference}`));
+        if (entry.from_body !== entry.to_body) row.append(element("span", `Before: ${entry.from_body}`));
+        details.append(row);
+      }
+      card.append(details);
+    }
     list.append(card);
   }
 }
+
+let editingEntry = null;
+function openLedgerEditor(item) {
+  editingEntry = item;
+  $("edit-status").value = item.status;
+  $("edit-body").value = item.body;
+  $("edit-reference").value = "";
+  $("edit-error").hidden = true;
+  $("ledger-dialog").showModal();
+  $("edit-status").focus();
+}
+
+$("cancel-edit").addEventListener("click", () => $("ledger-dialog").close());
+$("ledger-edit-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!editingEntry) return;
+  const code = state.current;
+  const statusValue = $("edit-status").value;
+  const reference = $("edit-reference").value.trim();
+  if ((statusValue === "accepted" || statusValue === "held") && !reference) {
+    $("edit-error").textContent = "Accepted decisions and holds need a source or approval reference for this change.";
+    $("edit-error").hidden = false;
+    return;
+  }
+  try {
+    await api("/api/ledger/update", { project_code: code, id: editingEntry.id, status: statusValue,
+                                      body: $("edit-body").value, reference });
+    $("ledger-dialog").close();
+    const detail = await api(`/api/project/${encodeURIComponent(code)}${state.conversation ? `?conversation=${state.conversation}` : ""}`);
+    if (state.current === code) {
+      renderLedger(detail.ledger, detail.ledger_changes);
+      note("Record changed. The earlier version is kept in its history.");
+    }
+  } catch (error) {
+    $("edit-error").textContent = error.message;
+    $("edit-error").hidden = false;
+  }
+});
 
 async function selectProject(code) {
   if (state.busy) return;
@@ -122,9 +423,13 @@ async function selectProject(code) {
   $("evidence-text").value = "";
   $("source-file").value = "";
   $("source-status").textContent = "";
+  $("search-results").replaceChildren();
+  $("source-query").value = "";
+  state.conversation = detail.conversation_id;
   projectButtons();
+  renderConversations(detail.conversations, detail.conversation_id);
   renderMessages(detail.messages);
-  renderLedger(detail.ledger);
+  renderLedger(detail.ledger, detail.ledger_changes);
   renderSources(detail.sources);
 }
 
@@ -324,52 +629,62 @@ $("send").addEventListener("click", (event) => {
   stopReply();
 });
 
-$("chat-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (state.busy) return;
-  const prompt = $("message").value.trim();
-  if (!prompt) return;
+// Sends a message (or regenerates the last reply) and shows the reply as it is written.
+async function runReply(body, userText) {
   state.busy = true;
   state.requestId = newRequestId();
   setSending(true);
   $("error").hidden = true;
   $("chat-note").hidden = true;
-  const currentCode = state.current;
-  const evidence = $("evidence-text").value;
+  const code = state.current;
   const container = $("messages");
   if (container.querySelector(".empty-state")) container.replaceChildren();
-  const pendingUser = bubble("user", evidence.trim() ? `${prompt}\n\n[Supplied evidence]\n${evidence.trim()}` : prompt);
+  let pendingUser = null;
+  let replaced = null;
+  if (userText !== null) {
+    pendingUser = bubble("user", userText);
+    container.append(pendingUser);
+  } else {
+    replaced = [...container.querySelectorAll(".bubble.assistant")].pop() || null;
+    if (replaced) replaced.hidden = true;
+  }
   const pendingReply = bubble("assistant", "…");
   pendingReply.classList.add("pending");
-  container.append(pendingUser, pendingReply);
+  container.append(pendingReply);
   container.scrollTop = container.scrollHeight;
   const content = pendingReply.querySelector(".content");
   let text = "";
-  const discardPending = () => {
-    pendingUser.remove();
+  const undoPending = () => {
+    if (pendingUser) pendingUser.remove();
     pendingReply.remove();
+    if (replaced) replaced.hidden = false;
     if (!container.children.length) renderMessages([]);
   };
+  const request = { ...body, project_code: code, request_id: state.requestId };
+  if (state.conversation) request.conversation_id = state.conversation;
   try {
-    const reply = await streamChat({ project_code: currentCode, prompt, evidence, request_id: state.requestId }, (piece) => {
+    const reply = await streamChat(request, (piece) => {
       const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
       text += piece;
       content.textContent = text;
       if (nearBottom) container.scrollTop = container.scrollHeight;
     });
     if (reply.answer) {
-      await selectProjectAfterChat(currentCode);
+      state.conversation = reply.conversation_id;
+      await loadChat(code, reply.conversation_id, userText !== null);
       chatNote(reply);
       status(reply.stopped ? "Stopped" : `Replied: ${(reply.model || "local model").split("/").pop()}`, "ok");
     } else {
-      discardPending();
-      $("chat-note").textContent = "Stopped before any reply arrived. Nothing was saved.";
+      undoPending();
+      $("chat-note").textContent = userText !== null
+        ? "Stopped before any reply arrived. Nothing was saved."
+        : "Stopped before any reply arrived. The earlier reply is unchanged.";
       $("chat-note").hidden = false;
       status("Stopped", "ok");
     }
     refreshModels();
   } catch (error) {
-    discardPending();
+    undoPending();
     $("error").textContent = error.message;
     $("error").hidden = false;
     status("No local reply", "error");
@@ -379,7 +694,198 @@ $("chat-form").addEventListener("submit", async (event) => {
     state.requestId = "";
     setSending(false);
   }
+}
+
+$("chat-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (state.busy) return;
+  const prompt = $("message").value.trim();
+  if (!prompt) return;
+  const evidence = $("evidence-text").value;
+  runReply({ prompt, evidence }, evidence.trim() ? `${prompt}\n\n[Supplied evidence]\n${evidence.trim()}` : prompt);
 });
+
+function regenerate() {
+  if (state.busy || state.switching) return;
+  runReply({ regenerate: true }, null);
+}
+
+$("conversation").addEventListener("change", async () => {
+  if (state.busy) { $("conversation").value = state.conversation ? String(state.conversation) : ""; return; }
+  const value = $("conversation").value;
+  if (!value) return;
+  $("chat-note").hidden = true;
+  $("error").hidden = true;
+  try { await loadChat(state.current, Number(value)); }
+  catch (error) { $("error").textContent = error.message; $("error").hidden = false; }
+});
+
+$("new-chat").addEventListener("click", async () => {
+  if (state.busy) return;
+  try {
+    const chat = await api("/api/conversations", { project_code: state.current });
+    await loadChat(state.current, chat.id);
+    $("chat-note").hidden = true;
+    $("error").hidden = true;
+    $("message").focus();
+  } catch (error) { $("error").textContent = error.message; $("error").hidden = false; }
+});
+
+// ---- Passage search in this project's saved sources ----
+function addEvidence(reference) {
+  const field = $("evidence-text");
+  const evidence = [field.value.trim(), reference].filter(Boolean).join("\n\n");
+  if (evidence.length > field.maxLength) return false;
+  field.value = evidence;
+  return true;
+}
+
+function renderSearch(results, query) {
+  const box = $("search-results");
+  box.replaceChildren();
+  if (!results.length) {
+    box.append(element("p", `No passages in this project's saved sources match “${query.slice(0, 80)}”.`, "helper"));
+    return;
+  }
+  for (const result of results) {
+    const card = element("article", undefined, "search-result");
+    card.append(element("strong", `${result.name} (saved source #${result.source_id}), passage ${result.position + 1}`));
+    card.append(element("div", result.text, "search-text"));
+    card.append(element("small", `Matching words: ${result.matched.join(", ")}`, "helper"));
+    const add = element("button", "Add to chat", "secondary-button");
+    add.type = "button";
+    add.addEventListener("click", () => {
+      const ok = addEvidence(`Source: ${result.name} (saved source #${result.source_id}), passage ${result.position + 1}\n${result.text.trim()}`);
+      $("source-status").textContent = ok ? "Passage added to this message's evidence." : "That passage will not fit in the evidence box. Remove something first.";
+      if (ok) { add.disabled = true; add.textContent = "Added"; }
+    });
+    card.append(add);
+    box.append(card);
+  }
+}
+
+async function searchSources(query) {
+  const code = state.current;
+  if (!query.trim()) { $("source-status").textContent = "Type words to search for, or write your message first."; return; }
+  $("source-status").textContent = "Searching this project's saved sources…";
+  try {
+    const { results } = await api("/api/sources/search", { project_code: code, query });
+    if (state.current !== code) return;
+    renderSearch(results, query);
+    $("source-status").textContent = results.length ? `${results.length} passage${results.length === 1 ? "" : "s"} found. Nothing is added unless you choose it.` : "";
+  } catch (error) { if (state.current === code) $("source-status").textContent = error.message; }
+}
+
+$("search-sources").addEventListener("click", () => searchSources($("source-query").value));
+$("source-query").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { event.preventDefault(); searchSources($("source-query").value); }
+});
+$("search-from-message").addEventListener("click", () => searchSources($("message").value));
+
+// ---- What the model is (or was) told ----
+function renderContext(data, title) {
+  $("context-title").textContent = title;
+  const words = (tokens) => `about ${Math.round(tokens * 0.75).toLocaleString()} words`;
+  const facts = [
+    `${data.messages.length} message${data.messages.length === 1 ? "" : "s"} · ${data.prompt_tokens.toLocaleString()} tokens (${words(data.prompt_tokens)})`,
+    `working memory ${data.context_tokens.toLocaleString()} tokens${data.context_known ? "" : " (estimated: no model reported its size)"}`,
+    `room for the reply: ${data.max_tokens.toLocaleString()} tokens`,
+  ];
+  if (data.history_dropped) facts.push(`${data.history_dropped} earlier message${data.history_dropped === 1 ? "" : "s"} left out to fit`);
+  if (data.model) facts.push(`model: ${data.model.split("/").pop()}`);
+  if (data.at) facts.push(`sent ${data.at}${data.regenerated ? " (regenerate)" : ""}${data.stopped ? " (stopped)" : ""}`);
+  $("context-facts").textContent = facts.join(" · ");
+  const list = $("context-messages");
+  list.replaceChildren();
+  data.messages.forEach((message, index) => {
+    const names = { system: "APP INSTRUCTIONS (system)", user: "YOU", assistant: "LOCAL AI" };
+    const last = index === data.messages.length - 1;
+    const section = element("section", undefined, `context-message ${message.role}`);
+    section.append(element("strong", `${names[message.role] || message.role}${last ? " · this message" : ""}`));
+    section.append(element("pre", message.content));
+    list.append(section);
+  });
+  $("context-error").hidden = true;
+  if (!$("context-dialog").open) $("context-dialog").showModal();
+}
+
+$("preview-context").addEventListener("click", async () => {
+  const prompt = $("message").value.trim();
+  if (!prompt) { $("chat-note").textContent = "Type your message first, then preview what will be sent."; $("chat-note").hidden = false; return; }
+  const body = { project_code: state.current, prompt, evidence: $("evidence-text").value };
+  if (state.conversation) body.conversation_id = state.conversation;
+  try { renderContext(await api("/api/context/preview", body), "Preview: what will be sent (nothing has been sent)"); }
+  catch (error) { $("error").textContent = error.message; $("error").hidden = false; }
+});
+
+$("last-context").addEventListener("click", async () => {
+  if (!state.conversation) { $("chat-note").textContent = "Nothing has been sent in this chat yet."; $("chat-note").hidden = false; return; }
+  try {
+    renderContext(await api(`/api/context/last?project=${encodeURIComponent(state.current)}&conversation=${state.conversation}`),
+                  "What the model was told for the last reply");
+  } catch (error) { $("chat-note").textContent = error.message; $("chat-note").hidden = false; }
+});
+$("close-context").addEventListener("click", () => $("context-dialog").close());
+
+// ---- Backups ----
+function renderBackups(info) {
+  $("backup-folder").textContent = `Backups are saved in ${info.folder}`;
+  const list = $("backup-list");
+  list.replaceChildren();
+  if (!info.backups.length) list.append(element("p", "No backups yet.", "helper"));
+  for (const backup of info.backups) {
+    const row = element("article", undefined, "backup-row");
+    const counts = backup.problem ? backup.problem : `${backup.projects} projects · ${backup.messages} messages`;
+    row.append(element("strong", backup.name.replace(/\.sqlite3$/, "")));
+    row.append(element("small", `${backup.saved_at} · ${(backup.bytes / 1e6).toFixed(2)} MB · ${counts}`, "helper"));
+    const actions = element("div", undefined, "backup-actions");
+    const download = element("a", "Download", "secondary-button");
+    download.href = `/api/backups/download?name=${encodeURIComponent(backup.name)}`;
+    download.setAttribute("download", backup.name);
+    const restore = element("button", "Restore", "secondary-button");
+    restore.type = "button";
+    restore.disabled = Boolean(backup.problem);
+    restore.addEventListener("click", () => restoreBackup(backup));
+    actions.append(download, restore);
+    row.append(actions);
+    list.append(row);
+  }
+}
+
+function backupNote(text, isError = false) {
+  $("backup-note").textContent = text;
+  $("backup-note").style.color = isError ? "var(--danger)" : "var(--green)";
+}
+
+$("open-backups").addEventListener("click", async () => {
+  backupNote("");
+  try { renderBackups(await api("/api/backups")); $("backup-dialog").showModal(); }
+  catch (error) { note(error.message, true); }
+});
+$("close-backups").addEventListener("click", () => $("backup-dialog").close());
+$("backup-now").addEventListener("click", async () => {
+  try {
+    const info = await api("/api/backups/create", {});
+    renderBackups(info);
+    backupNote(`Saved ${info.created.replace(/\.sqlite3$/, "")}.`);
+  } catch (error) { backupNote(error.message, true); }
+});
+
+async function restoreBackup(backup) {
+  if (state.busy) { backupNote("Wait for the current reply to finish, or press Stop, before restoring.", true); return; }
+  const question = `Replace all current projects, chats, memory and saved sources with the backup from ${backup.saved_at}?\n\n`
+    + "A backup of your current data is saved first, so this can be undone by restoring that one.";
+  if (!window.confirm(question)) return;
+  try {
+    const result = await api("/api/backups/restore", { name: backup.name });
+    renderBackups(result);
+    backupNote(`Restored. Your data from before the restore is in ${result.safety_backup.replace(/\.sqlite3$/, "")}.`);
+    state.projects = await api("/api/projects");
+    const keep = state.projects.some((project) => project.code === state.current) ? state.current : "GENERAL";
+    state.current = "";
+    await selectProject(keep);
+  } catch (error) { backupNote(error.message, true); }
+}
 
 function tokensText(tokens) {
   return `${tokens.toLocaleString()} tokens (about ${(Math.round(tokens * 0.75 / 100) * 100).toLocaleString()} words)`;
@@ -395,13 +901,6 @@ function chatNote(reply) {
   }
   $("chat-note").textContent = notes.join(" ");
   $("chat-note").hidden = !notes.length;
-}
-
-async function selectProjectAfterChat(code) {
-  const detail = await api(`/api/project/${encodeURIComponent(code)}`);
-  $("message").value = "";
-  $("evidence-text").value = "";
-  renderMessages(detail.messages);
 }
 
 $("save-instructions").addEventListener("click", async () => {
@@ -436,9 +935,9 @@ $("ledger-form").addEventListener("submit", async (event) => {
       const draft = ledgerDrafts.get(code);
       if (draft && draft[0] === statusValue && draft[1] === body && draft[2].trim() === source) ledgerDrafts.delete(code);
     }
-    const detail = await api(`/api/project/${encodeURIComponent(code)}`);
+    const detail = await api(`/api/project/${encodeURIComponent(code)}${state.conversation ? `?conversation=${state.conversation}` : ""}`);
     if (state.current === code) {
-      renderLedger(detail.ledger);
+      renderLedger(detail.ledger, detail.ledger_changes);
       note("Record saved locally.");
     }
   } catch (error) {

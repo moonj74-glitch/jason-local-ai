@@ -18,6 +18,7 @@
       <nav id="projects" class="project-list" aria-label="Choose project"></nav>
       <div class="sidebar-bottom">
         <div class="privacy-note"><span class="privacy-dot"></span><strong>On-device by design</strong><p>Chats and project records stay in your selected local data folder. The app connects only to a local model server.</p></div>
+        <button type="button" class="secondary-button" id="open-backups">Backups and restore</button>
         <a class="secondary-button" href="/api/export" download>↓ Download local data export</a>
         <small>Export only when you choose. Source code and private data are kept separately.</small>
       </div>
@@ -26,6 +27,10 @@
     <main class="main-panel">
       <header class="topbar">
         <div><span class="eyebrow" id="project-code">GENERAL</span><h1 id="project-title">General</h1></div>
+        <div class="chat-controls">
+          <select id="conversation" aria-label="Choose a chat in this project"></select>
+          <button id="new-chat" type="button" class="secondary-button">New chat</button>
+        </div>
         <div class="runtime-status" id="runtime-status" role="status"><span class="status-light"></span> Model connection untested</div>
       </header>
       <div id="messages" class="conversation" aria-live="polite">
@@ -42,10 +47,21 @@
           <label for="saved-sources">Saved project sources</label>
           <select id="saved-sources"></select>
           <button id="open-source" type="button" class="secondary-button" disabled>Open selected source</button>
+          <label for="source-query">Find passages in this project's saved sources</label>
+          <div class="search-row">
+            <input id="source-query" maxlength="500" placeholder="Words to look for…">
+            <button id="search-sources" type="button" class="secondary-button">Find</button>
+          </div>
+          <button id="search-from-message" type="button" class="secondary-button">Find passages for my message</button>
+          <div id="search-results" class="search-results" aria-live="polite"></div>
           <p id="source-status" class="helper" role="status"></p>
           <label for="evidence-text">Include source title, edition, page or other locator when known.</label>
           <textarea id="evidence-text" rows="4" maxlength="12000" placeholder="Source: ...\nPage or section: ...\nExcerpt: ..."></textarea>
         </details>
+        <div class="composer-tools">
+          <button id="preview-context" type="button" class="link-button">Preview what will be sent</button>
+          <button id="last-context" type="button" class="link-button">What the model was told</button>
+        </div>
         <div class="composer-actions"><small id="model-address">Model server: 127.0.0.1:8080</small><button id="send" type="submit" class="primary-button">Send <span aria-hidden="true">↗</span></button></div>
         <p id="chat-note" class="helper chat-note" role="status" hidden></p>
         <p id="error" class="error" role="alert" hidden></p>
@@ -103,6 +119,38 @@
       <div class="dialog-actions"><button type="button" class="secondary-button" id="cancel-project">Cancel</button><button type="submit" class="primary-button">Create project</button></div>
       <p id="dialog-error" class="error" role="alert" hidden></p>
     </form>
+  </dialog>
+  <dialog id="ledger-dialog" class="project-dialog" aria-labelledby="ledger-dialog-title">
+    <form id="ledger-edit-form">
+      <h2 id="ledger-dialog-title">Change record</h2>
+      <p>The earlier version is kept in this record's history.</p>
+      <label for="edit-status">Status</label>
+      <select id="edit-status"><option value="proposed">Proposed</option><option value="accepted">Accepted</option><option value="held">Held</option><option value="superseded">Superseded</option></select>
+      <label for="edit-body">Statement</label>
+      <textarea id="edit-body" rows="4" maxlength="4000" required></textarea>
+      <label for="edit-reference">Source or approval reference for this change</label>
+      <input id="edit-reference" maxlength="500" placeholder="Example: Jason's approval, 2026-11-13">
+      <div class="dialog-actions"><button type="button" class="secondary-button" id="cancel-edit">Cancel</button><button type="submit" class="primary-button">Save change</button></div>
+      <p id="edit-error" class="error" role="alert" hidden></p>
+    </form>
+  </dialog>
+  <dialog id="context-dialog" class="project-dialog wide-dialog" aria-labelledby="context-title">
+    <h2 id="context-title">What the model was told</h2>
+    <p class="helper">Shown from this computer's memory only. It is not saved, and it is cleared when Jason Local AI stops.</p>
+    <p id="context-facts" class="context-facts"></p>
+    <div id="context-messages" class="context-messages"></div>
+    <p id="context-error" class="error" role="alert" hidden></p>
+    <div class="dialog-actions"><button id="close-context" type="button" class="secondary-button">Close</button></div>
+  </dialog>
+  <dialog id="backup-dialog" class="project-dialog wide-dialog" aria-labelledby="backup-title">
+    <h2 id="backup-title">Backups and restore</h2>
+    <p>A backup is a complete copy of your projects, chats, memory records and saved sources. It stays on this computer.</p>
+    <button id="backup-now" type="button" class="primary-button">Back up now</button>
+    <p id="backup-folder" class="helper"></p>
+    <div id="backup-list" class="backup-list"></div>
+    <p class="helper">Restoring replaces all current data with the backup, after first saving a backup of the current data. To restore on another computer, copy a backup file into its backups folder. The model choice is not part of a backup.</p>
+    <p id="backup-note" class="notice" role="status"></p>
+    <div class="dialog-actions"><button id="close-backups" type="button" class="secondary-button">Close</button></div>
   </dialog>
   <dialog id="source-dialog" class="project-dialog" aria-labelledby="source-name">
     <h2 id="source-name">Saved source</h2>

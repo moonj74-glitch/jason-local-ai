@@ -1,5 +1,7 @@
 """Single-user, loopback-only API and static interface. No external dependencies."""
 
+from collections import OrderedDict
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
@@ -8,9 +10,10 @@ import re
 import secrets
 import sys
 import threading
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from . import __version__
+from .citations import EVIDENCE_MARKER, check as check_citations, split_user_message
 from .documents import MAX_FILE_BYTES, MAX_SOURCE_REQUEST_BYTES, read_source
 from .model import HISTORY_MESSAGES, LocalModel, ModelUnavailable, StreamControl, build_context
 from .models import SETTINGS_FILE, ModelCatalog, default_runtime_dir
@@ -35,9 +38,56 @@ def default_data_dir() -> Path:
 
 
 REQUEST_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+BACKUP_NAME = re.compile(r"^LAI BACKUP \d{4}-\d{2}-\d{2} \d{6}(?:-\d{1,3})?(?: before restore)?\.sqlite3$")
+
+
+def with_citation_checks(messages: list[dict]) -> list[dict]:
+    """Adds a citation check to each reply, against the excerpts sent with the question before it."""
+    checked, evidence = [], ""
+    for message in messages:
+        if message["role"] == "user":
+            evidence = split_user_message(message["content"])[1]
+            checked.append(message)
+        else:
+            checked.append({**message, "citation_check": check_citations(message["content"], evidence)})
+    return checked
+
+
+def backup_dir(store: Store) -> Path:
+    return store.path.parent / "backups"
+
+
+def new_backup_name(store: Store, suffix: str = "") -> str:
+    stem = f"LAI BACKUP {datetime.now().strftime('%Y-%m-%d %H%M%S')}"
+    name, number = f"{stem}{suffix}.sqlite3", 2
+    while (backup_dir(store) / name).exists():
+        name, number = f"{stem}-{number}{suffix}.sqlite3", number + 1
+    return name
+
+
+def list_backups(store: Store) -> list[dict]:
+    folder = backup_dir(store)
+    if not folder.is_dir():
+        return []
+    found = []
+    for path in folder.iterdir():
+        if not path.is_file() or not BACKUP_NAME.fullmatch(path.name):
+            continue
+        entry = {"name": path.name, "bytes": path.stat().st_size, "_order": (path.stat().st_mtime_ns, path.name),
+                 "saved_at": datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")}
+        try:
+            entry.update(Store.inspect_backup(path), problem="")
+        except ValueError as exc:
+            entry.update(projects=None, messages=None, problem=str(exc))
+        found.append(entry)
+    found.sort(key=lambda item: item.pop("_order"), reverse=True)     # newest first, even within one second
+    return found
 
 
 def model_status(catalog: ModelCatalog, model: LocalModel, runner=None) -> dict:
+    # Read the switch state first. A switch saves its settings before it reports "ready", so a "ready" read
+    # here guarantees the settings read below are already up to date; the panel never shows a stale mix.
+    switch = runner.status() if runner is not None else None
     running = model.describe()
     if running["ok"]:
         tokens, known = model.context_size()
@@ -45,7 +95,7 @@ def model_status(catalog: ModelCatalog, model: LocalModel, runner=None) -> dict:
     status = catalog.status(running, os.getenv("LAI_MODEL_FILE", "").strip())
     # With the one-click launcher, the app owns the model process and can switch it without a restart.
     status["can_switch"] = bool(runner is not None and runner.available())
-    status["switch"] = runner.status() if runner is not None else None
+    status["switch"] = switch
     return status
 
 
@@ -73,6 +123,9 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
     generating = _Generating()
     active: dict[str, StreamControl] = {}
     active_lock = threading.Lock()
+    # What was last sent to the model in each chat. Memory only: never written to disk, gone when the app stops.
+    last_sent: OrderedDict = OrderedDict()
+    last_sent_lock = threading.Lock()
     class Handler(BaseHTTPRequestHandler):
         server_version = "JasonLocalAI/" + __version__
 
@@ -137,52 +190,122 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                     self.send_json(200 if source else 404, source or {"error": "Source not found in this project."})
                     return
                 project = store.project(code)
-                if project:
-                    self.send_json(200, {"project": project, "ledger": store.entries(code),
-                                         "messages": store.messages(code), "sources": store.sources(code)})
-                else:
+                if not project:
                     self.send_json(404, {"error": "Unknown project."})
+                    return
+                wanted = parse_qs(urlsplit(self.path).query).get("conversation", [""])[0]
+                conversations = store.conversations(code)
+                if wanted:
+                    if not wanted.isdigit() or not store.conversation(code, int(wanted)):
+                        self.send_json(404, {"error": "That chat is not in this project."})
+                        return
+                    conversation_id = int(wanted)
+                else:
+                    conversation_id = conversations[0]["id"] if conversations else None
+                messages = store.messages(code, conversation_id=conversation_id) if conversation_id else []
+                self.send_json(200, {"project": project, "ledger": store.entries(code),
+                                     "ledger_changes": store.ledger_changes(code),
+                                     "conversations": conversations, "conversation_id": conversation_id,
+                                     "messages": with_citation_checks(messages), "sources": store.sources(code)})
+            elif route == "/api/context/last":
+                query = parse_qs(urlsplit(self.path).query)
+                key = (query.get("project", [""])[0], query.get("conversation", [""])[0])
+                with last_sent_lock:
+                    entry = last_sent.get(key)
+                if entry:
+                    self.send_json(200, entry)
+                else:
+                    self.send_json(404, {"error": "Nothing has been sent to the model in this chat since "
+                                                  "Jason Local AI was started."})
+            elif route == "/api/backups":
+                self.send_json(200, {"folder": str(backup_dir(store)), "backups": list_backups(store)})
+            elif route == "/api/backups/download":
+                name = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
+                path = backup_dir(store) / name
+                if not BACKUP_NAME.fullmatch(name) or not path.is_file():
+                    self.send_json(404, {"error": "Backup not found."})
+                    return
+                payload = path.read_bytes()
+                self.send_response(200)
+                self._common_headers("application/vnd.sqlite3", len(payload))
+                self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(name)}")
+                self.end_headers()
+                self.wfile.write(payload)
             else:
                 self.send_json(404, {"error": "Not found."})
 
-        def _chat_request(self, payload: dict) -> tuple[str, str, list[dict]]:
+        def _chat_request(self, payload: dict, check_switch: bool = True) -> dict:
+            """Validates a chat or regenerate request and builds what will be sent to the model."""
             code = payload.get("project_code", "")
             project = store.project(code)
             if not project:
                 raise ValueError("Unknown project.")
-            prompt = payload.get("prompt", "")
-            evidence = payload.get("evidence", "")
-            if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 8000:
-                raise ValueError("A message of 1–8,000 characters is required.")
-            if not isinstance(evidence, str) or len(evidence) > 12000:
-                raise ValueError("Evidence must contain no more than 12,000 characters.")
-            if runner is not None and runner.switching:
+            conversation_id = payload.get("conversation_id")
+            if conversation_id is None:
+                conversation_id = store.latest_conversation(code)
+            elif not store.conversation(code, conversation_id) or not isinstance(conversation_id, int):
+                raise ValueError("That chat is not in this project.")
+            regenerate = payload.get("regenerate") is True
+            reply_id = None
+            if regenerate:
+                last = store.last_exchange(code, conversation_id) if conversation_id else None
+                if not last:
+                    raise ValueError("There is no reply to regenerate in this chat.")
+                source_message, reply_id = last[0]["content"], last[1]["id"]
+                prompt, evidence = split_user_message(source_message)
+                history = store.messages(code, HISTORY_MESSAGES + 2, conversation_id)[:-2]
+            else:
+                prompt = payload.get("prompt", "")
+                evidence = payload.get("evidence", "")
+                if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 8000:
+                    raise ValueError("A message of 1–8,000 characters is required.")
+                if not isinstance(evidence, str) or len(evidence) > 12000:
+                    raise ValueError("Evidence must contain no more than 12,000 characters.")
+                source_message = prompt.strip()
+                if evidence.strip():
+                    source_message += EVIDENCE_MARKER + evidence.strip()
+                history = store.messages(code, HISTORY_MESSAGES, conversation_id) if conversation_id else []
+            if check_switch and runner is not None and runner.switching:
                 raise ModelUnavailable("The model is being switched. Wait until it is ready, then send your message again.")
-            source_message = prompt.strip()
-            if evidence.strip():
-                source_message += "\n\n[Supplied evidence]\n" + evidence.strip()
-            context = build_context(project, store.entries(code, ("accepted", "held")),
-                                    store.messages(code, HISTORY_MESSAGES), prompt, evidence)
-            return code, source_message, context
+            context = build_context(project, store.entries(code, ("accepted", "held")), history, prompt, evidence)
+            return {"code": code, "conversation_id": conversation_id, "source_message": source_message,
+                    "evidence": evidence, "context": context, "regenerate": regenerate, "reply_id": reply_id}
 
-        def _finish_chat(self, code: str, source_message: str, reply) -> dict:
+        def _finish_chat(self, job: dict, reply) -> dict:
+            code, conversation_id = job["code"], job["conversation_id"]
             replied_with = ""
             if reply.text:
-                store.save_exchange(code, source_message, reply.text)
+                if job["regenerate"]:
+                    store.replace_last_reply(code, conversation_id, job["reply_id"], reply.text)
+                else:
+                    conversation_id = store.save_exchange(code, job["source_message"], reply.text, conversation_id)
                 replied_with = catalog.match_running(reply.model_id)
                 try:
                     catalog.mark_working(replied_with)
                 except OSError:
                     pass   # the exchange is saved; a busy settings file must not turn that into an error
+            if reply.sent and conversation_id:
+                with last_sent_lock:
+                    last_sent[(code, str(conversation_id))] = {
+                        "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "model": reply.model_id,
+                        "messages": reply.sent, "max_tokens": reply.max_tokens,
+                        "prompt_tokens": reply.prompt_tokens, "history_dropped": reply.history_dropped,
+                        "context_tokens": reply.context_tokens, "context_known": reply.context_known,
+                        "regenerated": job["regenerate"], "stopped": reply.stopped}
+                    last_sent.move_to_end((code, str(conversation_id)))
+                    while len(last_sent) > 100:
+                        last_sent.popitem(last=False)
             return {"answer": reply.text, "model": replied_with or reply.model_id,
+                    "conversation_id": conversation_id, "regenerated": job["regenerate"],
                     "truncated": reply.truncated, "stopped": reply.stopped,
                     "history_dropped": reply.history_dropped,
                     "context_tokens": reply.context_tokens if reply.context_known else None,
-                    "tokens_per_second": reply.tokens_per_second}
+                    "tokens_per_second": reply.tokens_per_second,
+                    "citation_check": check_citations(reply.text, job["evidence"]) if reply.text else None}
 
         def _stream_chat(self, payload: dict) -> None:
             """Reply as lines of JSON: {"type": "delta"} pieces, then one "done" or "error"."""
-            code, source_message, context = self._chat_request(payload)
+            job = self._chat_request(payload)
             request_id = payload.get("request_id", "")
             if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
                 raise ValueError("A request id of 8–64 letters, digits or hyphens is required.")
@@ -214,9 +337,9 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
             try:
                 try:
                     with generating:
-                        reply = model.reply(context, on_text=lambda piece: emit({"type": "delta", "text": piece}),
+                        reply = model.reply(job["context"], on_text=lambda piece: emit({"type": "delta", "text": piece}),
                                             control=control)
-                    emit({"type": "done", **self._finish_chat(code, source_message, reply)})
+                    emit({"type": "done", **self._finish_chat(job, reply)})
                 except (ModelUnavailable, ValueError) as exc:
                     if not started:
                         raise   # nothing was sent yet: answer with an ordinary JSON error and status
@@ -258,10 +381,40 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                     text = read_source(name, payload.get("file_base64", ""))
                     result = store.add_source(code, name, text)
                 elif route == "/api/chat":
-                    code, source_message, context = self._chat_request(payload)
+                    job = self._chat_request(payload)
                     with generating:
-                        reply = model.reply(context)
-                    result = self._finish_chat(code, source_message, reply)
+                        reply = model.reply(job["context"])
+                    result = self._finish_chat(job, reply)
+                elif route == "/api/context/preview":
+                    job = self._chat_request(payload, check_switch=False)
+                    result = model.preview(job["context"])
+                elif route == "/api/conversations":
+                    result = store.create_conversation(code)
+                elif route == "/api/ledger/update":
+                    result = store.update_entry(code, payload.get("id"), payload.get("status", ""),
+                                                payload.get("body", ""), payload.get("reference", ""))
+                elif route == "/api/sources/search":
+                    if not isinstance(code, str) or not store.project(code):
+                        raise ValueError("Unknown project.")
+                    result = {"results": store.search_sources(code, payload.get("query", ""))}
+                elif route == "/api/backups/create":
+                    name = new_backup_name(store)
+                    store.backup_to(backup_dir(store) / name)
+                    result = {"created": name, "folder": str(backup_dir(store)), "backups": list_backups(store)}
+                elif route == "/api/backups/restore":
+                    name = payload.get("name", "")
+                    path = backup_dir(store) / name if isinstance(name, str) else None
+                    if not isinstance(name, str) or not BACKUP_NAME.fullmatch(name) or not path.is_file():
+                        raise ValueError("Choose a backup from the list.")
+                    if generating.count:
+                        raise ValueError("Wait for the current reply to finish, or press Stop, before restoring.")
+                    Store.inspect_backup(path)
+                    safety = new_backup_name(store, " before restore")
+                    store.backup_to(backup_dir(store) / safety)     # so a restore can itself be undone
+                    store.restore_from(path)
+                    with last_sent_lock:
+                        last_sent.clear()
+                    result = {"restored": name, "safety_backup": safety, "backups": list_backups(store)}
                 elif route == "/api/chat/stream":
                     self._stream_chat(payload)
                     return

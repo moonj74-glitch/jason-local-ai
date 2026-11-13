@@ -52,6 +52,8 @@ class Reply:
     context_tokens: int = 0        # the running model's context size
     context_known: bool = False    # False when the server did not report it
     tokens_per_second: float | None = None
+    sent: list | None = None       # exactly what was sent to the model, after fitting
+    max_tokens: int = 0            # room given for the reply
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -232,6 +234,22 @@ class LocalModel:
         self._token_cache[key] = len(tokens)
         return len(tokens)
 
+    def preview(self, messages: list[dict]) -> dict:
+        """What reply() would send now, without sending anything. Works with estimates when no model is running."""
+        try:
+            model_id = self.model_id()
+        except ModelUnavailable:
+            model_id = ""
+        context_tokens, known = self.context_size() if model_id else (DEFAULT_CONTEXT_TOKENS, False)
+
+        def count(text: str) -> int:
+            return self.count_tokens(text, model_id, exact=known) + MESSAGE_OVERHEAD_TOKENS
+
+        fitted, dropped, prompt_tokens = fit_context(messages, count, context_tokens)
+        return {"model": model_id, "messages": fitted, "history_dropped": dropped, "prompt_tokens": prompt_tokens,
+                "context_tokens": context_tokens, "context_known": known,
+                "max_tokens": reply_room(context_tokens, prompt_tokens)}
+
     def reply(self, messages: list[dict], on_text=None, control: StreamControl | None = None) -> Reply:
         """Send [system, *history, user], leaving out the oldest history that does not fit.
 
@@ -278,6 +296,7 @@ class LocalModel:
     def _complete(self, messages: list[dict], max_tokens: int, plan: Reply,
                   on_text=None, control: StreamControl | None = None) -> Reply:
         model_id = plan.model_id
+        plan.sent, plan.max_tokens = messages, max_tokens
         if on_text is not None:
             return self._stream(messages, max_tokens, plan, on_text, control or StreamControl())
         result = self._json_request("/v1/chat/completions", {
