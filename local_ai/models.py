@@ -9,6 +9,7 @@ Model folder: the folder saved in the app, otherwise APPv3's runtime folder
 launcher uses APPv3's default Qwen file in that folder.
 """
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import os
@@ -16,6 +17,7 @@ from pathlib import Path
 import re
 import struct
 import threading
+import time
 
 
 SETTINGS_FILE = "model-settings.json"
@@ -31,6 +33,36 @@ _HEADER_BUDGET = 16_000_000
 DEFAULT_MODEL = "Qwen3.5-4B-Q4_K_M.gguf"
 # The app's HTTP threads and the launcher share one process; serialize read-modify-write.
 _SETTINGS_LOCK = threading.RLock()
+_LOCK_SECONDS = 10
+
+
+@contextmanager
+def _cross_process_lock(path: Path):
+    """Serialize settings read-modify-write across processes via a lock file."""
+    lock = path.with_name(path.name + ".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + _LOCK_SECONDS
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if time.monotonic() >= deadline:
+                try:
+                    lock.unlink()
+                except OSError:
+                    pass
+                continue
+            time.sleep(0.05)
+        else:
+            os.close(fd)
+            break
+    try:
+        yield
+    finally:
+        try:
+            lock.unlink()
+        except OSError:
+            pass
 
 
 def default_runtime_dir() -> Path:
@@ -139,13 +171,13 @@ class ModelCatalog:
         with _SETTINGS_LOCK:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             data = {**data, "format": SETTINGS_FORMAT, "updated_at": _now()}
-            temp = self.path.with_name(self.path.name + ".tmp")
+            temp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
             temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(temp, self.path)
             return data
 
     def update(self, **changes) -> dict:
-        with _SETTINGS_LOCK:
+        with _SETTINGS_LOCK, _cross_process_lock(self.path):
             return self.save({**self.load(), **changes})
 
     def next_choice(self, data: dict | None = None) -> str:
@@ -270,7 +302,7 @@ class ModelCatalog:
         """Record that `name` loaded or replied. Keeps the five most recent working models."""
         if not name or not self.resolve(name) or not self.resolve(name).is_file():
             return
-        with _SETTINGS_LOCK:
+        with _SETTINGS_LOCK, _cross_process_lock(self.path):
             data = self.load()
             history = self.working_history(data)
             if history[:1] != [name] or data.get("last_working") != name:

@@ -91,7 +91,7 @@
   <dialog id="project-dialog" class="project-dialog">
     <form id="project-form">
       <h2>New project</h2><p>Create an isolated workspace. Its records will not be mixed with another project.</p>
-      <label for="new-code">Short project code</label><input id="new-code" maxlength="20" required placeholder="Example: HCDD" pattern="[A-Za-z][A-Za-z0-9-]{1,19}">
+      <label for="new-code">Short project code</label><input id="new-code" maxlength="20" required placeholder="Example: HCDD" pattern="[A-Za-z][A-Za-z0-9\-]{1,19}">
       <label for="new-title">Project title</label><input id="new-title" maxlength="120" required placeholder="Example: How Christian Doctrine Developed">
       <div class="dialog-actions"><button type="button" class="secondary-button" id="cancel-project">Cancel</button><button type="submit" class="primary-button">Create project</button></div>
       <p id="dialog-error" class="error" role="alert" hidden></p>

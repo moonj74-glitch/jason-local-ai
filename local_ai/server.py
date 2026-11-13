@@ -178,6 +178,8 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                 self.send_json(200, result)
             except ModelUnavailable as exc:
                 self.send_json(503, {"error": str(exc)})
+            except OSError as exc:
+                self.send_json(500, {"error": f"Local settings could not be saved: {exc}"})
             except (ValueError, TypeError) as exc:
                 self.send_json(400, {"error": str(exc)})
 
