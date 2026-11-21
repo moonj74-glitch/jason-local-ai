@@ -262,7 +262,7 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                 if not isinstance(evidence, str) or len(evidence) > 12000:
                     raise ValueError("Evidence must contain no more than 12,000 characters.")
                 source_message = prompt.strip()
-                if evidence.strip():
+                if evidence.strip() or EVIDENCE_MARKER in source_message:
                     source_message += EVIDENCE_MARKER + evidence.strip()
                 history = store.messages(code, HISTORY_MESSAGES, conversation_id) if conversation_id else []
             if check_switch and runner is not None and runner.switching:

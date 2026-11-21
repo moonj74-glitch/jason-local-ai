@@ -2,7 +2,7 @@
 
 An early, inspectable Windows-first local AI application for Jason Moon.
 
-**Current status:** v0.1.6 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, and backup and restore; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
+**Current status:** v0.1.7 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes from two reviews, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, and backup and restore; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
 
 ## What it already does
 
@@ -113,7 +113,7 @@ Replies show headings, lists, bold, tables, quotations and code as formatted tex
 
 ### Change a memory record
 
-Each record in the decision ledger has **Change**. You can move it between proposed, accepted, held and superseded, or reword it. Accepting, holding, or rewording an accepted record or hold needs a source or approval reference for that change. Every change keeps the earlier status, wording and reference under the record's **History**. The model still cannot change any record.
+Each record in the decision ledger has **Change**. You can move it between proposed, accepted, held and superseded, or reword it. Accepting, holding, or rewording an accepted record or hold needs a source or approval reference for that change, and so does releasing or demoting one, because a hold stays held until you record the decision. Every change keeps the earlier status, wording and reference under the record's **History**. The model still cannot change any record.
 
 ### Find passages in saved sources
 

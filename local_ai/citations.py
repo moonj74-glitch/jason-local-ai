@@ -19,8 +19,10 @@ _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…|\[\s*\.\.\.\s*\])\s*")
 
 def split_user_message(content: str) -> tuple[str, str]:
     """A saved user message is the prompt, then the evidence after a fixed marker."""
-    prompt, marker, evidence = content.partition(EVIDENCE_MARKER)
-    return prompt, evidence if marker else ""
+    prompt, marker, evidence = content.rpartition(EVIDENCE_MARKER)
+    if not marker:
+        return content, ""
+    return prompt, evidence
 
 
 def normalize(text: str) -> str:

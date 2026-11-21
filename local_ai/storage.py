@@ -228,6 +228,9 @@ class Store:
             if status in ("accepted", "held") and not reference:
                 raise ValueError("Accepting, holding or rewording an accepted record or hold needs a source or "
                                  "approval reference for this change.")
+            if row["status"] in ("accepted", "held") and not reference:
+                raise ValueError("Releasing or changing an accepted record or hold needs a reference recording "
+                                 "the explicit decision for this change.")
             source = row["source"]
             if reference and status in ("accepted", "held") and reference not in source:
                 source = (f"{source}; {reference}" if source else reference)[:500]
@@ -318,7 +321,8 @@ class Store:
             )
             title = db.execute("SELECT title FROM conversations WHERE id=?", (conversation_id,)).fetchone()["title"]
             if title == NEW_CHAT:
-                prompt = " ".join(user_text.split("\n\n[Supplied evidence]\n")[0].split())
+                head = user_text.rpartition("\n\n[Supplied evidence]\n")
+                prompt = " ".join((head[0] if head[1] else user_text).split())
                 db.execute("UPDATE conversations SET title=? WHERE id=?",
                            (prompt[:60] + ("…" if len(prompt) > 60 else "") or NEW_CHAT, conversation_id))
         return conversation_id
@@ -332,14 +336,22 @@ class Store:
 
     def replace_last_reply(self, code: str, conversation_id: int, reply_id: int, text: str) -> None:
         """Regenerate: the old reply is hidden (kept, and still exported) and the new one takes its place."""
-        with self.connection() as db:
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        try:
+            db.execute("BEGIN IMMEDIATE")
             last = db.execute("SELECT id FROM messages WHERE conversation_id=? AND project_code=? AND hidden=0 "
                               "ORDER BY id DESC LIMIT 1", (conversation_id, code)).fetchone()
             if not last or last["id"] != reply_id:
+                db.rollback()
                 raise ValueError("The chat changed while the reply was being written. Nothing was replaced.")
             db.execute("UPDATE messages SET hidden=1 WHERE id=?", (reply_id,))
             db.execute("INSERT INTO messages(project_code,role,content,created_at,conversation_id) VALUES(?,?,?,?,?)",
                        (code, "assistant", text, now(), conversation_id))
+            db.commit()
+        finally:
+            db.close()
 
     def add_source(self, code: str, name: str, body: str) -> dict:
         digest = sha256(body.encode("utf-8")).hexdigest()

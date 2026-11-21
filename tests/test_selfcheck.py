@@ -4,6 +4,7 @@ from http.server import ThreadingHTTPServer
 import hashlib
 import os
 from pathlib import Path
+import platform
 import re
 import tempfile
 import threading
@@ -42,6 +43,7 @@ class SelfCheckTests(unittest.TestCase):
         self.processes = []
         self.tests_result = (0, "." * 77 + "\n" + "-" * 70 + "\nRan 77 tests in 12.345s\n\nOK\n")
         self.port_busy = False
+        platform.uname()  # Windows runs `ver` through Popen on first call; cache it before Popen is faked.
         patches = [
             mock.patch.dict(os.environ, {"LAI_DATA_DIR": str(self.data), "LAI_RUNTIME_DIR": str(self.runtime),
                                          "LAI_CHECK_NO_OPEN": "1"}),

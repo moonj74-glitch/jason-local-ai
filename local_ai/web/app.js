@@ -66,28 +66,34 @@ function wrapInline(tag, inner) {
 }
 
 const INLINE_RULES = [
-  { re: /`([^`\n]+)`/, make: (m) => element("code", m[1]) },
-  { re: /\*\*(?=\S)([^\n]*?\S)\*\*/, make: (m) => wrapInline("strong", m[1]) },
-  { re: /__(?=\S)([^\n]*?\S)__/, make: (m) => wrapInline("strong", m[1]) },
-  { re: /\*(?=[^\s*])([^*\n]*?[^\s*])\*/, make: (m) => wrapInline("em", m[1]) },
-  { re: /(?<![\p{L}\p{N}_])_(?=[^\s_])([^_\n]*?[^\s_])_(?![\p{L}\p{N}_])/u, make: (m) => wrapInline("em", m[1]) },
-  { re: /\[([^\]\n]+)\]\(([^)\s]+)\)/, make: (m) => [textNode(`${m[1]} (`), element("span", m[2], "link-text"), textNode(")")] },
+  { re: /`([^`\n]+)`/g, make: (m) => element("code", m[1]) },
+  { re: /\*\*(?=\S)([^\n]*?\S)\*\*/g, make: (m) => wrapInline("strong", m[1]) },
+  { re: /__(?=\S)([^\n]*?\S)__/g, make: (m) => wrapInline("strong", m[1]) },
+  { re: /\*(?=[^\s*])([^*\n]*?[^\s*])\*/g, make: (m) => wrapInline("em", m[1]) },
+  { re: /(?<![\p{L}\p{N}_])_(?=[^\s_])([^_\n]*?[^\s_])_(?![\p{L}\p{N}_])/gu, make: (m) => wrapInline("em", m[1]) },
+  { re: /\[([^\]\n]+)\]\(([^)\s]+)\)/g, make: (m) => [textNode(`${m[1]} (`), element("span", m[2], "link-text"), textNode(")")] },
 ];
 
 function inlineNodes(text) {
   const nodes = [];
-  let rest = text;
-  while (rest) {
-    let best = null;
-    for (const rule of INLINE_RULES) {
-      const match = rule.re.exec(rest);
-      if (match && (!best || match.index < best.match.index)) best = { rule, match };
-    }
-    if (!best) { nodes.push(textNode(rest)); break; }
-    if (best.match.index) nodes.push(textNode(rest.slice(0, best.match.index)));
-    const made = best.rule.make(best.match);
+  // Each rule's next match is kept until consumed, so the text is scanned once per rule, not once per token.
+  const found = INLINE_RULES.map(() => undefined);
+  let pos = 0;
+  while (pos < text.length) {
+    let best = -1;
+    INLINE_RULES.forEach((rule, i) => {
+      if (found[i] === undefined || (found[i] && found[i].index < pos)) {
+        rule.re.lastIndex = pos;
+        found[i] = rule.re.exec(text);
+      }
+      if (found[i] && (best < 0 || found[i].index < found[best].index)) best = i;
+    });
+    if (best < 0) { nodes.push(textNode(text.slice(pos))); break; }
+    const match = found[best];
+    if (match.index > pos) nodes.push(textNode(text.slice(pos, match.index)));
+    const made = INLINE_RULES[best].make(match);
     nodes.push(...(Array.isArray(made) ? made : [made]));
-    rest = rest.slice(best.match.index + best.match[0].length);
+    pos = match.index + match[0].length;
   }
   return nodes;
 }
@@ -103,7 +109,7 @@ const LIST_ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
-function makeList(items) {
+function makeList(items, depth = 0) {
   const base = items[0].indent;
   const list = document.createElement(items[0].ordered ? "ol" : "ul");
   if (items[0].ordered && items[0].number > 1) list.start = items[0].number;
@@ -113,7 +119,10 @@ function makeList(items) {
     linesInto(li, items[index].text);
     let next = index + 1;
     while (next < items.length && items[next].indent > base) next += 1;
-    if (next > index + 1) li.append(makeList(items.slice(index + 1, next)));
+    if (next > index + 1) {
+      if (depth < 20) li.append(makeList(items.slice(index + 1, next), depth + 1));
+      else linesInto(li, items.slice(index + 1, next).map((item) => item.text).join("\n"));
+    }
     list.append(li);
     index = next;
   }
@@ -124,7 +133,7 @@ function tableCells(line) {
   return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
 }
 
-function renderMarkdown(text) {
+function renderMarkdown(text, depth = 0) {
   const root = document.createDocumentFragment();
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   let paragraph = [];
@@ -166,7 +175,8 @@ function renderMarkdown(text) {
       const quoted = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) quoted.push(lines[i++].replace(/^\s*>\s?/, ""));
       const block = document.createElement("blockquote");
-      block.append(renderMarkdown(quoted.join("\n")));
+      if (depth < 20) block.append(renderMarkdown(quoted.join("\n"), depth + 1));
+      else { const flat = document.createElement("p"); linesInto(flat, quoted.join("\n")); block.append(flat); }
       root.append(block);
       continue;
     }
@@ -200,7 +210,7 @@ function renderMarkdown(text) {
           i += 1;
         } else break;
       }
-      root.append(makeList(items));
+      root.append(makeList(items, depth));
       continue;
     }
     paragraph.push(line);
