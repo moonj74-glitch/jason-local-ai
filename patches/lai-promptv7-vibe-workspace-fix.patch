@@ -1,0 +1,131 @@
+diff --git a/local_ai/citations.py b/local_ai/citations.py
+index 80ad711..fed2b79 100644
+--- a/local_ai/citations.py
++++ b/local_ai/citations.py
+@@ -19,8 +19,10 @@ _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…|\[\s*\.\.\.\s*\])\s*")
+ 
+ def split_user_message(content: str) -> tuple[str, str]:
+     """A saved user message is the prompt, then the evidence after a fixed marker."""
+-    prompt, marker, evidence = content.partition(EVIDENCE_MARKER)
+-    return prompt, evidence if marker else ""
++    prompt, marker, evidence = content.rpartition(EVIDENCE_MARKER)
++    if not marker:
++        return content, ""
++    return prompt, evidence
+ 
+ 
+ def normalize(text: str) -> str:
+diff --git a/local_ai/server.py b/local_ai/server.py
+index 9c3ac5f..49ab9be 100644
+--- a/local_ai/server.py
++++ b/local_ai/server.py
+@@ -262,7 +262,7 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
+                 if not isinstance(evidence, str) or len(evidence) > 12000:
+                     raise ValueError("Evidence must contain no more than 12,000 characters.")
+                 source_message = prompt.strip()
+-                if evidence.strip():
++                if evidence.strip() or EVIDENCE_MARKER in source_message:
+                     source_message += EVIDENCE_MARKER + evidence.strip()
+                 history = store.messages(code, HISTORY_MESSAGES, conversation_id) if conversation_id else []
+             if check_switch and runner is not None and runner.switching:
+diff --git a/local_ai/storage.py b/local_ai/storage.py
+index db0e5b1..acdd548 100644
+--- a/local_ai/storage.py
++++ b/local_ai/storage.py
+@@ -228,6 +228,9 @@ class Store:
+             if status in ("accepted", "held") and not reference:
+                 raise ValueError("Accepting, holding or rewording an accepted record or hold needs a source or "
+                                  "approval reference for this change.")
++            if row["status"] in ("accepted", "held") and not reference:
++                raise ValueError("Releasing or changing an accepted record or hold needs a reference recording "
++                                 "the explicit decision for this change.")
+             source = row["source"]
+             if reference and status in ("accepted", "held") and reference not in source:
+                 source = (f"{source}; {reference}" if source else reference)[:500]
+@@ -318,7 +321,8 @@ class Store:
+             )
+             title = db.execute("SELECT title FROM conversations WHERE id=?", (conversation_id,)).fetchone()["title"]
+             if title == NEW_CHAT:
+-                prompt = " ".join(user_text.split("\n\n[Supplied evidence]\n")[0].split())
++                head = user_text.rpartition("\n\n[Supplied evidence]\n")
++                prompt = " ".join((head[0] if head[1] else user_text).split())
+                 db.execute("UPDATE conversations SET title=? WHERE id=?",
+                            (prompt[:60] + ("…" if len(prompt) > 60 else "") or NEW_CHAT, conversation_id))
+         return conversation_id
+@@ -332,14 +336,22 @@ class Store:
+ 
+     def replace_last_reply(self, code: str, conversation_id: int, reply_id: int, text: str) -> None:
+         """Regenerate: the old reply is hidden (kept, and still exported) and the new one takes its place."""
+-        with self.connection() as db:
++        db = sqlite3.connect(self.path, timeout=10)
++        db.row_factory = sqlite3.Row
++        db.execute("PRAGMA foreign_keys=ON")
++        try:
++            db.execute("BEGIN IMMEDIATE")
+             last = db.execute("SELECT id FROM messages WHERE conversation_id=? AND project_code=? AND hidden=0 "
+                               "ORDER BY id DESC LIMIT 1", (conversation_id, code)).fetchone()
+             if not last or last["id"] != reply_id:
++                db.rollback()
+                 raise ValueError("The chat changed while the reply was being written. Nothing was replaced.")
+             db.execute("UPDATE messages SET hidden=1 WHERE id=?", (reply_id,))
+             db.execute("INSERT INTO messages(project_code,role,content,created_at,conversation_id) VALUES(?,?,?,?,?)",
+                        (code, "assistant", text, now(), conversation_id))
++            db.commit()
++        finally:
++            db.close()
+ 
+     def add_source(self, code: str, name: str, body: str) -> dict:
+         digest = sha256(body.encode("utf-8")).hexdigest()
+diff --git a/local_ai/web/app.js b/local_ai/web/app.js
+index 385eb57..d9479da 100644
+--- a/local_ai/web/app.js
++++ b/local_ai/web/app.js
+@@ -103,7 +103,7 @@ const LIST_ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
+ const TABLE_ROW = /^\s*\|.*\|\s*$/;
+ const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+ 
+-function makeList(items) {
++function makeList(items, depth = 0) {
+   const base = items[0].indent;
+   const list = document.createElement(items[0].ordered ? "ol" : "ul");
+   if (items[0].ordered && items[0].number > 1) list.start = items[0].number;
+@@ -113,7 +113,10 @@ function makeList(items) {
+     linesInto(li, items[index].text);
+     let next = index + 1;
+     while (next < items.length && items[next].indent > base) next += 1;
+-    if (next > index + 1) li.append(makeList(items.slice(index + 1, next)));
++    if (next > index + 1) {
++      if (depth < 20) li.append(makeList(items.slice(index + 1, next), depth + 1));
++      else linesInto(li, items.slice(index + 1, next).map((item) => item.text).join("\n"));
++    }
+     list.append(li);
+     index = next;
+   }
+@@ -124,7 +127,7 @@ function tableCells(line) {
+   return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+ }
+ 
+-function renderMarkdown(text) {
++function renderMarkdown(text, depth = 0) {
+   const root = document.createDocumentFragment();
+   const lines = text.replace(/\r\n?/g, "\n").split("\n");
+   let paragraph = [];
+@@ -166,7 +169,8 @@ function renderMarkdown(text) {
+       const quoted = [];
+       while (i < lines.length && /^\s*>/.test(lines[i])) quoted.push(lines[i++].replace(/^\s*>\s?/, ""));
+       const block = document.createElement("blockquote");
+-      block.append(renderMarkdown(quoted.join("\n")));
++      if (depth < 20) block.append(renderMarkdown(quoted.join("\n"), depth + 1));
++      else { const flat = document.createElement("p"); linesInto(flat, quoted.join("\n")); block.append(flat); }
+       root.append(block);
+       continue;
+     }
+@@ -200,7 +204,7 @@ function renderMarkdown(text) {
+           i += 1;
+         } else break;
+       }
+-      root.append(makeList(items));
++      root.append(makeList(items, depth));
+       continue;
+     }
+     paragraph.push(line);
