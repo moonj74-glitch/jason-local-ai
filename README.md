@@ -2,7 +2,7 @@
 
 An early, inspectable Windows-first local AI application for Jason Moon.
 
-**Current status:** v0.1.7 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes from two reviews, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, and backup and restore; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
+**Current status:** v0.1.8 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes from two reviews, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, and backup and restore; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
 
 ## What it already does
 
@@ -136,6 +136,8 @@ Under a reply that quotes text or cites a saved source number, a short line repo
 ```cmd
 py -3 -m unittest discover -s tests -v
 ```
+
+Optional, for developers: `py -3 tests\browser_check.py` drives the real page in headless Chromium with a fake model and a temporary data folder (it needs Playwright, which the app itself does not).
 
 The tests use a fake local model endpoint; **they do not benchmark the RTX 4070 or verify actual offline privacy on Windows**. Those require a separate, observed laptop run.
 

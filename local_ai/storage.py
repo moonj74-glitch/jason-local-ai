@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from .citations import split_user_message
 from .search import chunk_text, rank
 
 
@@ -75,7 +76,7 @@ class Store:
 
     @staticmethod
     def _upgrade(db: sqlite3.Connection) -> None:
-        """0.1.6 additions. Each step changes the file only when it is actually missing."""
+        """0.1.6 and later additions. Each step changes the file only when it is actually missing."""
         db.executescript(
             """
             CREATE TABLE IF NOT EXISTS conversations (
@@ -116,6 +117,9 @@ class Store:
         if "hidden" not in columns:
             # A replaced (regenerated) reply is kept, hidden, instead of being deleted.
             db.execute("ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+        if "evidence" not in columns:
+            # 0.1.7: a question's excerpts, also kept apart from its text. NULL for replies and older messages.
+            db.execute("ALTER TABLE messages ADD COLUMN evidence TEXT")
         db.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id)")
         orphans = db.execute(
             "SELECT project_code, MIN(created_at) AS first FROM messages WHERE conversation_id IS NULL GROUP BY project_code"
@@ -306,8 +310,10 @@ class Store:
             return [dict(r) for r in rows]
 
     def save_exchange(self, code: str, user_text: str, assistant_text: str,
-                      conversation_id: int | None = None) -> int:
-        """Save one question and reply in a chat (the newest one when not given). Returns the chat id."""
+                      conversation_id: int | None = None, evidence: str | None = None) -> int:
+        """Save one question and reply in a chat (the newest one when not given). Returns the chat id.
+
+        evidence is the excerpt text that user_text ends with after the marker, or None when it has none."""
         if not self.project(code):
             raise ValueError("Unknown project.")
         if conversation_id is None:
@@ -316,13 +322,13 @@ class Store:
             raise ValueError("That chat is not in this project.")
         with self.connection() as db:
             db.executemany(
-                "INSERT INTO messages(project_code,role,content,created_at,conversation_id) VALUES(?,?,?,?,?)",
-                [(code, "user", user_text, now(), conversation_id), (code, "assistant", assistant_text, now(), conversation_id)],
+                "INSERT INTO messages(project_code,role,content,created_at,conversation_id,evidence) VALUES(?,?,?,?,?,?)",
+                [(code, "user", user_text, now(), conversation_id, evidence),
+                 (code, "assistant", assistant_text, now(), conversation_id, None)],
             )
             title = db.execute("SELECT title FROM conversations WHERE id=?", (conversation_id,)).fetchone()["title"]
             if title == NEW_CHAT:
-                head = user_text.rpartition("\n\n[Supplied evidence]\n")
-                prompt = " ".join((head[0] if head[1] else user_text).split())
+                prompt = " ".join(split_user_message(user_text, evidence)[0].split())
                 db.execute("UPDATE conversations SET title=? WHERE id=?",
                            (prompt[:60] + ("…" if len(prompt) > 60 else "") or NEW_CHAT, conversation_id))
         return conversation_id
@@ -391,12 +397,16 @@ class Store:
         if len(query) > 8000:
             raise ValueError("Search with at most 8,000 characters.")
         with self.connection() as db:
+            # Bodies are read once and sliced here: SQLite's substr() rescans a long body for every passage.
+            bodies = {row["id"]: row["body"] for row in db.execute(
+                "SELECT id, body FROM sources WHERE project_code=?", (code,))}
             rows = db.execute(
-                "SELECT p.source_id, p.position, p.start, p.end, s.name, substr(s.body, p.start + 1, p.end - p.start) AS text "
+                "SELECT p.source_id, p.position, p.start, p.end, s.name "
                 "FROM source_passages p JOIN sources s ON s.id = p.source_id "
                 "WHERE p.project_code=? AND s.project_code=? ORDER BY p.source_id, p.position", (code, code),
             ).fetchall()
-        return rank(query, [dict(row) for row in rows], limit)
+        passages = [{**row, "text": bodies[row["source_id"]][row["start"]:row["end"]]} for row in map(dict, rows)]
+        return rank(query, passages, limit)
 
     # ---- backup and restore ---------------------------------------------
     def backup_to(self, destination: Path) -> None:

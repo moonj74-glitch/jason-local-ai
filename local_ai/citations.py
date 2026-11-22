@@ -17,8 +17,13 @@ _SOURCE_REF = re.compile(r"\b(?:saved\s+)?source\s*#\s*(\d+)\b", re.IGNORECASE)
 _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…|\[\s*\.\.\.\s*\])\s*")
 
 
-def split_user_message(content: str) -> tuple[str, str]:
-    """A saved user message is the prompt, then the evidence after a fixed marker."""
+def split_user_message(content: str, evidence: str | None = None) -> tuple[str, str]:
+    """A saved user message is the prompt, then the evidence after a fixed marker.
+
+    Since 0.1.7 the evidence is also saved on its own, so a marker line inside it cannot mislead
+    the split. Messages saved earlier (evidence None) are split at the last marker."""
+    if evidence is not None and content.endswith(EVIDENCE_MARKER + evidence):
+        return content[:len(content) - len(EVIDENCE_MARKER) - len(evidence)], evidence
     prompt, marker, evidence = content.rpartition(EVIDENCE_MARKER)
     if not marker:
         return content, ""

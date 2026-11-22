@@ -6,6 +6,7 @@ ranking), so another project's documents are never read. Results are suggestions
 nothing is added to a message unless the person chooses it.
 """
 
+from functools import lru_cache
 import math
 import re
 import unicodedata
@@ -26,10 +27,13 @@ with would you your yours yourself yourselves according did does said says tell 
 
 def fold(text: str) -> str:
     """Lowercase and remove accents, so "café" matches "cafe"."""
+    if text.isascii():
+        return text.lower()          # same result, without the per-character work
     decomposed = unicodedata.normalize("NFKD", text.lower())
     return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
+@lru_cache(maxsize=65536)
 def stem(word: str) -> str:
     """A light English word-ending match, so "reopened", "reopening" and "reopen" are the same word."""
     if word.isdigit():
@@ -47,8 +51,12 @@ def stem(word: str) -> str:
     return word
 
 
+def _keep(words: list[str]) -> list[str]:
+    return [word for word in words if word not in _STOP and (len(word) > 1 or word.isdigit())]
+
+
 def _words(text: str) -> list[str]:
-    return [word for word in _WORD.findall(fold(text)) if word not in _STOP and (len(word) > 1 or word.isdigit())]
+    return _keep(_WORD.findall(fold(text)))
 
 
 def terms(text: str) -> list[str]:
@@ -89,13 +97,14 @@ def rank(query: str, passages: list[dict], limit: int = 5) -> list[dict]:
     wanted = list(shown)
     if not wanted or not passages:
         return []
-    tokenized = [terms(passage["text"]) for passage in passages]
+    all_words = [_WORD.findall(fold(passage["text"])) for passage in passages]   # folded once, used twice
+    tokenized = [[stem(word) for word in _keep(words)] for words in all_words]
     count = len(passages)
     average = sum(len(words) for words in tokenized) / count or 1
     frequency = {term: sum(1 for words in tokenized if term in set(words)) for term in wanted}
     phrase = " ".join(_WORD.findall(fold(query)))
     results = []
-    for passage, words in zip(passages, tokenized):
+    for passage, words, every_word in zip(passages, tokenized, all_words):
         counts: dict[str, int] = {}
         for word in words:
             if word in frequency:
@@ -106,7 +115,7 @@ def rank(query: str, passages: list[dict], limit: int = 5) -> list[dict]:
         for term, found in counts.items():
             idf = math.log(1 + (count - frequency[term] + 0.5) / (frequency[term] + 0.5))
             score += idf * found * 2.2 / (found + 1.2 * (0.25 + 0.75 * len(words) / average))
-        if len(phrase.split()) > 1 and phrase in " ".join(_WORD.findall(fold(passage["text"]))):
+        if len(phrase.split()) > 1 and phrase in " ".join(every_word):
             score *= 1.5                                   # the exact wording appears
         results.append({**passage, "score": round(score, 3), "matched": sorted(shown[term] for term in counts)})
     results.sort(key=lambda item: (-item["score"], item.get("source_id", 0), item.get("start", 0)))

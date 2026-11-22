@@ -331,6 +331,21 @@ class CitationTests(Harness, unittest.TestCase):
                           {"text": "the bridge was entirely free to build", "found": False}])
         self.assertNotIn("citation_check", self.project()["messages"][0])
 
+    def test_evidence_containing_the_marker_line_is_kept_whole(self):
+        evidence = "Pasted from an earlier chat:\n\n[Supplied evidence]\nThe town council voted 5-2 to approve the funding."
+        FakeLlamaCpp.reply_text = 'It says "the town council voted 5-2 to approve the funding".'
+        self.chat("What was the vote?", evidence=evidence)
+        self.assertEqual(self.project()["messages"][-1]["citation_check"]["status"], "ok")
+        self.post("/api/chat", {"project_code": "GENERAL", "regenerate": True})
+        sent = FakeLlamaCpp.chats[-1]["messages"][-1]["content"]
+        self.assertIn("What was the vote?", sent)
+        self.assertIn(evidence, sent, "regenerate must resend the whole excerpt, marker line included")
+        self.assertEqual(self.project()["conversations"][0]["title"], "What was the vote?")
+        # A message saved before 0.1.7 has no separate evidence and is still split at the marker.
+        with self.store.connection() as db:
+            db.execute("UPDATE messages SET evidence=NULL")
+        self.assertEqual(self.project()["messages"][-1]["citation_check"]["status"], "ok")
+
 
 class ContextViewTests(Harness, unittest.TestCase):
     def test_preview_sends_nothing_and_last_shows_exactly_what_was_sent(self):

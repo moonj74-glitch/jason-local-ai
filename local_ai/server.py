@@ -46,7 +46,7 @@ def with_citation_checks(messages: list[dict]) -> list[dict]:
     checked, evidence = [], ""
     for message in messages:
         if message["role"] == "user":
-            evidence = split_user_message(message["content"])[1]
+            evidence = split_user_message(message["content"], message.get("evidence"))[1]
             checked.append(message)
         else:
             checked.append({**message, "citation_check": check_citations(message["content"], evidence)})
@@ -251,8 +251,8 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                 last = store.last_exchange(code, conversation_id) if conversation_id else None
                 if not last:
                     raise ValueError("There is no reply to regenerate in this chat.")
-                source_message, reply_id = last[0]["content"], last[1]["id"]
-                prompt, evidence = split_user_message(source_message)
+                source_message, reply_id, saved_evidence = last[0]["content"], last[1]["id"], last[0].get("evidence")
+                prompt, evidence = split_user_message(source_message, saved_evidence)
                 history = store.messages(code, HISTORY_MESSAGES + 2, conversation_id)[:-2]
             else:
                 prompt = payload.get("prompt", "")
@@ -261,15 +261,16 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                     raise ValueError("A message of 1–8,000 characters is required.")
                 if not isinstance(evidence, str) or len(evidence) > 12000:
                     raise ValueError("Evidence must contain no more than 12,000 characters.")
-                source_message = prompt.strip()
+                source_message, saved_evidence = prompt.strip(), None
                 if evidence.strip() or EVIDENCE_MARKER in source_message:
-                    source_message += EVIDENCE_MARKER + evidence.strip()
+                    saved_evidence = evidence.strip()
+                    source_message += EVIDENCE_MARKER + saved_evidence
                 history = store.messages(code, HISTORY_MESSAGES, conversation_id) if conversation_id else []
             if check_switch and runner is not None and runner.switching:
                 raise ModelUnavailable("The model is being switched. Wait until it is ready, then send your message again.")
             context = build_context(project, store.entries(code, ("accepted", "held")), history, prompt, evidence)
             return {"code": code, "conversation_id": conversation_id, "source_message": source_message,
-                    "evidence": evidence, "context": context, "regenerate": regenerate, "reply_id": reply_id}
+                    "saved_evidence": saved_evidence, "evidence": evidence, "context": context, "regenerate": regenerate, "reply_id": reply_id}
 
         def _finish_chat(self, job: dict, reply) -> dict:
             code, conversation_id = job["code"], job["conversation_id"]
@@ -278,7 +279,8 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                 if job["regenerate"]:
                     store.replace_last_reply(code, conversation_id, job["reply_id"], reply.text)
                 else:
-                    conversation_id = store.save_exchange(code, job["source_message"], reply.text, conversation_id)
+                    conversation_id = store.save_exchange(code, job["source_message"], reply.text, conversation_id,
+                                                          job["saved_evidence"])
                 replied_with = catalog.match_running(reply.model_id)
                 try:
                     catalog.mark_working(replied_with)

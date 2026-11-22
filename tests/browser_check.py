@@ -1,0 +1,130 @@
+"""Optional real-browser check: the app in headless Chromium, with a fake model and a throwaway data folder.
+
+Not part of the unittest run (it needs Playwright, which the app itself does not). Run from the source folder:
+    py -3 tests\\browser_check.py [folder for the screenshot]
+Needs `pip install playwright` and a Chromium for it; set PLAYWRIGHT_BROWSERS_PATH if the browsers live elsewhere.
+Exits 1 if any check fails. Never touches the real data folder.
+"""
+
+import json
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+
+from local_ai.model import LocalModel  # noqa: E402
+from local_ai.models import SETTINGS_FILE, ModelCatalog  # noqa: E402
+from local_ai.server import make_server  # noqa: E402
+from local_ai.storage import Store  # noqa: E402
+from test_context_budget import FakeLlamaCpp  # noqa: E402
+
+EVIDENCE = "Pasted from an earlier chat:\n\n[Supplied evidence]\nThe town council voted 5-2 to approve the funding."
+REPLY = ("## Summary\n\n- The vote was **5-2**.\n- See [the gazette](http://example.invalid/x).\n\n"
+         "| Item | Value |\n|---|---|\n| Vote | `5-2` |\n\n"
+         'It says "the town council voted 5-2 to approve the funding".')
+
+
+def wait_until(condition, seconds=30.0) -> float:
+    """Polls from Python: the app's CSP forbids the eval that Playwright's own waits use."""
+    started = time.monotonic()
+    while not condition():
+        if time.monotonic() - started > seconds:
+            raise TimeoutError(f"not reached within {seconds:.0f} s")
+        time.sleep(0.25)
+    return time.monotonic() - started
+
+
+def main() -> int:
+    from playwright.sync_api import sync_playwright
+
+    shots = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.gettempdir())
+    results: dict[str, str] = {}
+
+    def check(name, ok, detail=""):
+        results[name] = "PASS" if ok else f"FAIL {detail}"[:400]
+        print(f"  {'PASS' if ok else 'FAIL':<5} {name}" + ("" if ok else f" - {detail}"[:300]), flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="lai-browser-") as folder:
+        data = Path(folder)
+        FakeLlamaCpp.reset()
+        llama = ThreadingHTTPServer(("127.0.0.1", 0), FakeLlamaCpp)
+        threading.Thread(target=llama.serve_forever, daemon=True).start()
+        store = Store(data / "local-ai.sqlite3")
+        app = make_server(store, LocalModel(f"http://127.0.0.1:{llama.server_port}", timeout=5), 0,
+                          ModelCatalog(data / SETTINGS_FILE, data / "models"))
+        threading.Thread(target=app.serve_forever, daemon=True).start()
+        errors: list[str] = []
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch()
+                page = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
+                page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                messages = page.locator("#messages")
+
+                response = page.goto(f"http://127.0.0.1:{app.server_port}/")
+                csp = response.headers.get("content-security-policy", "") if response else ""
+                check("strict content security policy", "script-src 'self'" in csp and "unsafe-eval" not in csp, csp)
+                wait_until(lambda: page.locator("#send").is_enabled())
+                check("page loads", messages.count() == 1)
+
+                FakeLlamaCpp.reply_text = REPLY
+                if not page.locator("#evidence-text").is_visible():
+                    page.locator("#evidence-panel summary, #evidence-panel button").first.click()
+                page.fill("#evidence-text", EVIDENCE)
+                page.fill("#message", "What was the vote?")
+                page.click("#send")
+                wait_until(lambda: "1 of 1" in messages.inner_text())
+                html = messages.inner_html()
+                check("reply is formatted", all(tag in html for tag in ("<h", "<strong>", "<table", "<li", "<code>")), html[:300])
+                check("no live links, images or scripts in a reply",
+                      page.locator("#messages a, #messages script, #messages img").count() == 0)
+                check("citation check finds the quote", "1 of 1" in messages.inner_text())
+
+                sent_before = len(FakeLlamaCpp.chats)
+                FakeLlamaCpp.reply_text = "Regenerated: the council voted 5-2."
+                page.get_by_role("button", name="Regenerate").last.click()
+                wait_until(lambda: "Regenerated:" in messages.inner_text())
+                resent = FakeLlamaCpp.chats[-1]["messages"][-1]["content"] if len(FakeLlamaCpp.chats) > sent_before else ""
+                check("Regenerate resends the whole excerpt", EVIDENCE in resent, resent[-300:])
+                check("Regenerate replaces the reply on screen", "Summary" not in messages.inner_text())
+
+                FakeLlamaCpp.reply_text = "> " * 3000 + "deep\n\n" + "[a](b)" * 12500
+                page.fill("#message", "Stress the formatter.")
+                page.click("#send")
+                seconds = wait_until(lambda: "deep" in messages.inner_text())
+                check("deep nesting and 75,000 characters of links render", True)
+                print(f"        (reply shown {seconds:.1f} s after Send)")
+
+                llama.shutdown()
+                llama.server_close()
+                page.fill("#message", "Is anyone there?")
+                page.click("#send")
+                seconds = wait_until(lambda: bool(page.locator("#error").inner_text().strip()))
+                shown = page.locator("#error").inner_text()
+                check("a stopped model fails visibly, without fallback", "No cloud fallback" in shown, shown)
+                print(f"        (error shown {seconds:.1f} s after Send)")
+                page.screenshot(path=str(shots / "LAI browser check.png"))
+
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.wait_for_timeout(300)
+                widths = page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")
+                check("no sideways scrolling at phone width", widths[0] <= widths[1] + 1, str(widths))
+                browser.close()
+        finally:
+            app.shutdown()
+            app.server_close()
+        unexpected = [e for e in errors if "503" not in e]   # the stopped-model message is a deliberate 503
+        check("no unexpected browser console errors", not unexpected, json.dumps(unexpected))
+    failed = [name for name, result in results.items() if result != "PASS"]
+    print(f"\n{len(results) - len(failed)} of {len(results)} browser checks passed. Screenshot: {shots / 'LAI browser check.png'}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
