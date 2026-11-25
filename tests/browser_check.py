@@ -65,6 +65,8 @@ def main() -> int:
                 page = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
                 page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
                 page.on("pageerror", lambda e: errors.append(str(e)))
+                outside: list[str] = []
+                page.on("request", lambda r: None if r.url.startswith("http://127.0.0.1:") else outside.append(r.url))
                 messages = page.locator("#messages")
 
                 response = page.goto(f"http://127.0.0.1:{app.server_port}/")
@@ -109,6 +111,9 @@ def main() -> int:
                 shown = page.locator("#error").inner_text()
                 check("a stopped model fails visibly, without fallback", "No cloud fallback" in shown, shown)
                 print(f"        (error shown {seconds:.1f} s after Send)")
+                check("the unsent message stays in the box", page.locator("#message").input_value() == "Is anyone there?",
+                      page.locator("#message").input_value())
+                check("the page requests nothing outside this computer", not outside, json.dumps(outside[:5]))
                 page.screenshot(path=str(shots / "LAI browser check.png"))
 
                 page.set_viewport_size({"width": 390, "height": 844})

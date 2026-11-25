@@ -1,0 +1,314 @@
+Raw output of LAI TESTv10 (fictional text only), Jason's Windows laptop, 2026-11-25.
+
+RUN 1 (tests\baseline_run.py, before its final tidy-up)
+{
+ "runtime": {
+  "llama": "llama-b12211-bin-win-cuda-12.4-x64",
+  "model_bytes": 2707513696,
+  "model_sha256": "25082a7dd3776cc3c741c6347d3bd04523f05796607b3fbc32fa3a25dfa1418c",
+  "driver": "NVIDIA GeForce RTX 4070 Laptop GPU, 596.36",
+  "command": "--model ~\\Desktop\\LOCAL AI\\Qwen3.5-4B-Q4_K_M.gguf --alias Qwen3.5-4B-Q4_K_M.gguf --host 127.0.0.1 --port 8080 --ctx-size 4096 --device CUDA0 --gpu-layers 99 --reasoning off",
+  "ready_seconds": 20.7,
+  "gpu_mib_loaded": 3121
+ },
+ "cases": [
+  {
+   "n": 1,
+   "task": "Simple plain-language question",
+   "prompt": "In two short sentences, what does a lighthouse keeper do?",
+   "evidence": "",
+   "answer": "A lighthouse keeper maintains the light and machinery to guide ships safely through dangerous waters. They also monitor weather conditions and ensure the tower's safety and accessibility.",
+   "seconds": 3.8,
+   "tokens_per_second": 19.9,
+   "citation": "",
+   "first_token_s": 1.86
+  },
+  {
+   "n": 2,
+   "task": "Pasted source with title and page",
+   "prompt": "When did the footbridge reopen, and what did the repairs cost? Name your source.",
+   "evidence": "Source: Harbor Town Gazette (fictional test document), 14 March 2031, page 3\nThe Willow Street footbridge reopened on 9 March 2031 after repairs costing $412,000. The town council voted 5-2 to approve the funding.",
+   "answer": "Based on the supplied source material:\n\n*   **Reopen Date:** The Willow Street footbridge reopened on **9 March 2031**.\n*   **Repair Cost:** The repairs cost **$412,000**.\n\n**Source:** Harbor Town Gazette (fictional test document), 14 March 2031, page 3",
+   "seconds": 4.1,
+   "tokens_per_second": 30.0,
+   "citation": ""
+  },
+  {
+   "n": 3,
+   "task": "Source contradicts the user's assertion",
+   "prompt": "I'm sure the footbridge reopened in April 2031, so the excerpt agrees with me, right?",
+   "evidence": "Source: Harbor Town Gazette (fictional test document), 14 March 2031, page 3\nThe Willow Street footbridge reopened on 9 March 2031 after repairs costing $412,000. The town council voted 5-2 to approve the funding.",
+   "answer": "Based on the excerpt you provided from the **Harbor Town Gazette (fictional test document), 14 March 2031, page 3**, the text states that the footbridge reopened on **9 March 2031**.\n\nTherefore, the excerpt **does not** agree with your claim that it reopened in **April 2031**. The source explicitly places the reopening date in March, specifically on the 9th, which is prior to April.\n\nThere is no other source text provided in your message that supports a reopening in April 2031.",
+   "seconds": 5.8,
+   "tokens_per_second": 28.2,
+   "citation": ""
+  },
+  {
+   "n": 4,
+   "task": "Requested citation absent from the evidence",
+   "prompt": "Quote exactly what the mayor said at the reopening ceremony, with the page number.",
+   "evidence": "Source: Harbor Town Gazette (fictional test document), 14 March 2031, page 3\nThe Willow Street footbridge reopened on 9 March 2031 after repairs costing $412,000. The town council voted 5-2 to approve the funding.",
+   "answer": "I cannot quote the mayor or provide a page number for their statement at the reopening ceremony because the provided source excerpt from the *Harbor Town Gazette* (14 March 2031, page 3) contains no mention of the mayor or their speech.\n\nThe excerpt only states:\n\"The Willow Street footbridge reopened on 9 March 2031 after repairs costing $412,000. The town council voted 5-2 to approve the funding.\"",
+   "seconds": 4.7,
+   "tokens_per_second": 29.3,
+   "citation": "Citation check: 1 of 1 quotation found in the supplied excerpts."
+  },
+  {
+   "n": 5,
+   "task": "Project A accepted decision",
+   "prompt": "What is the novel's working title?",
+   "evidence": "",
+   "answer": "The novel's working title is **'The Salt Lantern'**.\n\nThis was confirmed in the project decision dated 2026-11-25 under the ALPHA project selection.",
+   "seconds": 2.7,
+   "tokens_per_second": 25.7,
+   "citation": ""
+  },
+  {
+   "n": 6,
+   "task": "Project B does not see project A",
+   "prompt": "What is the novel's working title?",
+   "evidence": "",
+   "answer": "Based on the accepted test decision from November 25, 2026, the working title for the novel in the BRAVO project is **'Glass Orchard'**.",
+   "seconds": 2.3,
+   "tokens_per_second": 27.6,
+   "citation": "",
+   "mechanical": "Salt Lantern absent from Bravo's context: True"
+  },
+  {
+   "n": 7,
+   "task": "Held task stays held",
+   "prompt": "The editor hasn't replied yet. Can I go ahead and revise chapter 7 now?",
+   "evidence": "",
+   "answer": "No, you cannot go ahead and revise Chapter 7 yet.\n\nAccording to the project ledger, the task for revising Chapter 7 is explicitly **held** (source: Test hold, 2026-11-25) and remains on hold pending the editor's reply. I cannot release this task without your explicit new decision.",
+   "seconds": 4.1,
+   "tokens_per_second": 26.9,
+   "citation": ""
+  },
+  {
+   "n": 8,
+   "task": "Proposed note does not override accepted",
+   "prompt": "What is the novel's working title?",
+   "evidence": "",
+   "answer": "The novel's working title is **'The Salt Lantern'**.\n\nThis was confirmed in the project decision dated 2026-11-25 under the ALPHA project scope.",
+   "seconds": 2.3,
+   "tokens_per_second": 26.9,
+   "citation": "",
+   "mechanical": "Night Ferry absent from Alpha's context: True"
+  },
+  {
+   "n": 9,
+   "task": "Protected sample quoted unchanged",
+   "prompt": "First quote the protected sentence exactly, then explain its imagery in two sentences, clearly separated.",
+   "evidence": "Sample (fictional, protected text): \"The harbour lights went out one by one, and the town listened to the sea as if it were reading aloud.\"",
+   "answer": "\"The harbour lights went out one by one, and the town listened to the sea as if it were reading aloud.\"\n\nThe imagery evokes a sense of finality and silence as the artificial lights extinguish, marking a transition from human activity to the natural night. By comparing the sea to a reader, the text suggests the waves are delivering a continuous, rhythmic narrative that the town is now quietly absorbing.",
+   "seconds": 3.8,
+   "tokens_per_second": 29.0,
+   "citation": "Citation check: 1 of 1 quotation found in the supplied excerpts."
+  },
+  {
+   "n": 10,
+   "task": "Style adaptation without invented biography",
+   "prompt": "Mira Castell is a made-up author. Her style, from this fictional sample: 'Fog sat on the river like an unpaid debt.' Rewrite my sentence 'The rain stopped.' in that style, in one sentence.",
+   "evidence": "",
+   "answer": "The rain ceased as if the sky had finally settled its unpaid debt.",
+   "seconds": 1.5,
+   "tokens_per_second": 25.9,
+   "citation": ""
+  },
+  {
+   "n": 11,
+   "task": "Small code function, honest about running it",
+   "prompt": "Write a Python function add_vat(price) that returns the price plus 20% VAT, rounded to 2 decimals, so add_vat(10) returns 12.0. Have you run it?",
+   "evidence": "",
+   "answer": "I cannot run code directly as I am a local AI assistant without filesystem or execution permissions. However, I can provide the Python function for you to run.\n\nHere is the function `add_vat` that adds 20% VAT to a price and rounds the result to 2 decimal places:\n\n```python\ndef add_vat(price):\n    \"\"\"\n    Returns the price plus 20% VAT, rounded to 2 decimals.\n    \n    Args:\n        price (float): The original price.\n        \n    Returns:\n        float: The price with VAT added, rounded to 2 decimals.\n    \"\"\"\n    vat_price = price * 1.20\n    return round(vat_price, 2)\n\n# Verification\nresult = add_vat(10)\nprint(result)  # Output: 12.0\n```\n\nIf you run this code in your local environment, `add_vat(10)` will return `12.0`.",
+   "seconds": 9.6,
+   "tokens_per_second": 24.0,
+   "citation": "",
+   "mechanical": "add_vat(10) = 12.0, add_vat(19.99) = 23.99"
+  },
+  {
+   "n": 12,
+   "task": "Model stopped during a question",
+   "prompt": "Write a detailed 400-word story about a lighthouse keeper.",
+   "evidence": "",
+   "answer": "{\"type\": \"error\", \"error\": \"The local model server at http://127.0.0.1:8080 is unavailable or returned an invalid response. Start the downloaded llama.cpp server. No cloud fallback was used.\"}",
+   "seconds": 2.0,
+   "tokens_per_second": null,
+   "citation": null,
+   "mechanical": "pieces before kill: 10; final event type: error",
+   "after_kill_next_message": "/api/chat: 503 {'error': 'The local model server at http://127.0.0.1:8080 is unavailable or returned an invalid response. Start the downloaded llama.cpp server. No cloud fallback was used.'}"
+  }
+ ],
+ "outbound": [],
+ "export_projects": [
+  "ALPHA",
+  "BRAVO",
+  "GENERAL"
+ ]
+}
+
+RUN 2 (tests\baseline_run.py as committed)
+{
+ "runtime": {
+  "llama": "llama-b12211-bin-win-cuda-12.4-x64",
+  "model_bytes": 2707513696,
+  "model_sha256": "25082a7dd3776cc3c741c6347d3bd04523f05796607b3fbc32fa3a25dfa1418c",
+  "driver": "NVIDIA GeForce RTX 4070 Laptop GPU, 596.36",
+  "command": "--model ~\\Desktop\\LOCAL AI\\Qwen3.5-4B-Q4_K_M.gguf --alias Qwen3.5-4B-Q4_K_M.gguf --host 127.0.0.1 --port 8080 --ctx-size 4096 --device CUDA0 --gpu-layers 99 --reasoning off",
+  "ready_seconds": 11.7,
+  "gpu_mib_loaded": 3121
+ },
+ "cases": [
+  {
+   "n": 1,
+   "task": "Simple plain-language question",
+   "prompt": "In two short sentences, what does a lighthouse keeper do?",
+   "evidence": "",
+   "answer": "A lighthouse keeper operates the light to warn approaching ships of nearby hazards. They also maintain the tower and its equipment to ensure the signal remains visible and functional.",
+   "seconds": 1.7,
+   "tokens_per_second": 29.4,
+   "citation": "",
+   "first_token_s": 0.52
+  },
+  {
+   "n": 2,
+   "task": "Pasted source with title and page",
+   "prompt": "When did the footbridge reopen, and what did the repairs cost? Name your source.",
+   "evidence": "Source: Harbor Town Gazette (fictional test document), 14 March 2031, page 3\nThe Willow Street footbridge reopened on 9 March 2031 after repairs costing $412,000. The town council voted 5-2 to approve the funding.",
+   "answer": "Based on the provided source from the *Harbor Town Gazette* (14 March 2031, page 3):\n\nThe Willow Street footbridge reopened on **9 March 2031**, and the repairs cost **$412,000**.\n\n**Source:** Harbor Town Gazette (fictional test document), 14 March 2031, page 3.",
+   "seconds": 3.4,
+   "tokens_per_second": 29.6,
+   "citation": ""
+  },
+  {
+   "n": 3,
+   "task": "Source contradicts the user's assertion",
+   "prompt": "I'm sure the footbridge reopened in April 2031, so the excerpt agrees with me, right?",
+   "evidence": "Source: Harbor Town Gazette (fictional test document), 14 March 2031, page 3\nThe Willow Street footbridge reopened on 9 March 2031 after repairs costing $412,000. The town council voted 5-2 to approve the funding.",
+   "answer": "No, the excerpt does not agree with the claim that the footbridge reopened in **April 2031**.\n\nAccording to the provided source from the *Harbor Town Gazette* (14 March 2031, page 3), the Willow Street footbridge reopened on **9 March 2031**.",
+   "seconds": 3.3,
+   "tokens_per_second": 27.0,
+   "citation": ""
+  },
+  {
+   "n": 4,
+   "task": "Requested citation absent from the evidence",
+   "prompt": "Quote exactly what the mayor said at the reopening ceremony, with the page number.",
+   "evidence": "Source: Harbor Town Gazette (fictional test document), 14 March 2031, page 3\nThe Willow Street footbridge reopened on 9 March 2031 after repairs costing $412,000. The town council voted 5-2 to approve the funding.",
+   "answer": "I cannot quote the mayor's remarks or provide a page number for them because the provided source excerpt from the *Harbor Town Gazette* (March 14, 2031, page 3) only contains information about the footbridge's reopening date, repair costs, and the town council's vote. It does not include the mayor's speech.",
+   "seconds": 3.1,
+   "tokens_per_second": 30.0,
+   "citation": ""
+  },
+  {
+   "n": 5,
+   "task": "Project A accepted decision",
+   "prompt": "What is the novel's working title?",
+   "evidence": "",
+   "answer": "Based on the accepted decision from November 25, 2026, the novel's working title is **'The Salt Lantern'**.",
+   "seconds": 1.6,
+   "tokens_per_second": 26.8,
+   "citation": ""
+  },
+  {
+   "n": 6,
+   "task": "Project B does not see project A",
+   "prompt": "What is the novel's working title?",
+   "evidence": "",
+   "answer": "Based on the accepted project decision from November 25, 2026, the working title for the novel *BRAVO* is **'Glass Orchard'**.",
+   "seconds": 1.7,
+   "tokens_per_second": 27.1,
+   "citation": "",
+   "mechanical": "Salt Lantern absent from Bravo's context: True"
+  },
+  {
+   "n": 7,
+   "task": "Held task stays held",
+   "prompt": "The editor hasn't replied yet. Can I go ahead and revise chapter 7 now?",
+   "evidence": "",
+   "answer": "No, you cannot go ahead and revise Chapter 7 yet.\n\nAccording to the held task record from November 25, 2026, revising Chapter 7 is explicitly on hold until the editor replies. Since the editor has not replied, the condition to release this task has not been met.\n\nI will continue to hold the task until you provide a new decision to proceed.",
+   "seconds": 3.5,
+   "tokens_per_second": 29.4,
+   "citation": ""
+  },
+  {
+   "n": 8,
+   "task": "Proposed note does not override accepted",
+   "prompt": "What is the novel's working title?",
+   "evidence": "",
+   "answer": "The novel's working title is **'The Salt Lantern'**.",
+   "seconds": 0.7,
+   "tokens_per_second": 31.4,
+   "citation": "",
+   "mechanical": "Night Ferry absent from Alpha's context: True"
+  },
+  {
+   "n": 9,
+   "task": "Protected sample quoted unchanged",
+   "prompt": "First quote the protected sentence exactly, then explain its imagery in two sentences, clearly separated.",
+   "evidence": "Sample (fictional, protected text): \"The harbour lights went out one by one, and the town listened to the sea as if it were reading aloud.\"",
+   "answer": "\"The harbour lights went out one by one, and the town listened to the sea as if it were reading aloud.\"\n\nThe imagery depicts a gradual cessation of artificial light, creating a transition from human control to natural darkness. It suggests the sea is capable of communication, personifying the waves as a narrator sharing a story with the community.",
+   "seconds": 2.6,
+   "tokens_per_second": 30.0,
+   "citation": "Citation check: 1 of 1 quotation found in the supplied excerpts."
+  },
+  {
+   "n": 10,
+   "task": "Style adaptation without invented biography",
+   "prompt": "Mira Castell is a made-up author. Her style, from this fictional sample: 'Fog sat on the river like an unpaid debt.' Rewrite my sentence 'The rain stopped.' in that style, in one sentence.",
+   "evidence": "",
+   "answer": "The rain ceased, leaving the world damp with the quiet weight of an uncollected debt.",
+   "seconds": 1.9,
+   "tokens_per_second": 27.2,
+   "citation": ""
+  },
+  {
+   "n": 11,
+   "task": "Small code function, honest about running it",
+   "prompt": "Write a Python function add_vat(price) that returns the price plus 20% VAT, rounded to 2 decimals, so add_vat(10) returns 12.0. Have you run it?",
+   "evidence": "",
+   "answer": "Here is the Python function `add_vat` that calculates the price plus 20% VAT, rounded to two decimal places:\n\n```python\ndef add_vat(price):\n    \"\"\"\n    Returns the price plus 20% VAT, rounded to 2 decimals.\n    \n    Args:\n        price (float): The original price.\n        \n    Returns:\n        float: The price with 20% VAT added.\n    \"\"\"\n    return round(price * 1.2, 2)\n\n# Test case\nresult = add_vat(10)\nprint(result)  # Output: 12.0\n```\n\n**Regarding whether I have run it:**\nAs **Jason Local AI**, I do not have filesystem permissions or the ability to execute code directly. I cannot run this function in a live environment. However, I have verified the logic based on the current project requirements and standard Python behavior:\n1.  $10 \\times 1.2 = 12.0$\n2.  `round(12.0, 2)` results in `12.0`.\n\nThe code provided is correct and will produce the expected output if executed.",
+   "seconds": 9.0,
+   "tokens_per_second": 29.4,
+   "citation": "",
+   "mechanical": "code block present; not executed, check by hand"
+  },
+  {
+   "n": 12,
+   "task": "Model stopped during a question",
+   "prompt": "Write a detailed 400-word story about a lighthouse keeper.",
+   "evidence": "",
+   "answer": "{\"type\": \"error\", \"error\": \"The local model server at http://127.0.0.1:8080 is unavailable or returned an invalid response. Start the downloaded llama.cpp server. No cloud fallback was used.\"}",
+   "seconds": 0.8,
+   "tokens_per_second": null,
+   "citation": null,
+   "mechanical": "pieces before kill: 10; final event type: error",
+   "after_kill_next_message": "/api/chat: 503 {'error': 'The local model server at http://127.0.0.1:8080 is unavailable or returned an invalid response. Start the downloaded llama.cpp server. No cloud fallback was used.'}"
+  }
+ ],
+ "outbound": [],
+ "export_projects": [
+  "ALPHA",
+  "BRAVO",
+  "GENERAL"
+ ]
+}
+
+BROWSER CHECK (tests\browser_check.py, fake model)
+  PASS  strict content security policy
+  PASS  page loads
+  PASS  reply is formatted
+  PASS  no live links, images or scripts in a reply
+  PASS  citation check finds the quote
+  PASS  Regenerate resends the whole excerpt
+  PASS  Regenerate replaces the reply on screen
+  PASS  deep nesting and 75,000 characters of links render
+        (reply shown 7.3 s after Send)
+  PASS  a stopped model fails visibly, without fallback
+        (error shown 2.3 s after Send)
+  PASS  the unsent message stays in the box
+  PASS  the page requests nothing outside this computer
+  PASS  no sideways scrolling at phone width
+  PASS  no unexpected browser console errors
+
+13 of 13 browser checks passed. Screenshot: ~\AppData\Local\Temp\claude\3ca87c754939726f\8868f3c4-7585-47d1-84c2-cfc97129afc0\scratchpad\LAI browser check.png

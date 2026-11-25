@@ -137,7 +137,7 @@ Under a reply that quotes text or cites a saved source number, a short line repo
 py -3 -m unittest discover -s tests -v
 ```
 
-Optional, for developers: `py -3 tests\browser_check.py` drives the real page in headless Chromium with a fake model and a temporary data folder (it needs Playwright, which the app itself does not).
+Optional, for developers: `py -3 tests\browser_check.py` drives the real page in headless Chromium with a fake model and a temporary data folder (it needs Playwright, which the app itself does not). ``py -3 tests\baseline_run.py results.json`` runs the twelve TESTv1 tasks with the real local model (close Jason Local AI first; it uses fictional text and a temporary data folder).
 
 The tests use a fake local model endpoint; **they do not benchmark the RTX 4070 or verify actual offline privacy on Windows**. Those require a separate, observed laptop run.
 
