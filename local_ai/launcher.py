@@ -36,7 +36,9 @@ from .storage import Store
 HOST = "127.0.0.1"
 MODEL_PORT = 8080
 APP_PORT = 8765
-READY_SECONDS = 90
+# A cold first start on Jason's laptop took over 90 s (about 60 s before loading began); a warm start took 11 s.
+# A crashed llama.cpp is still reported at once, so this only bounds a start that is slow or hung.
+READY_SECONDS = 300
 STOP_SECONDS = 15
 
 
@@ -305,7 +307,8 @@ def main() -> int:
             while True:
                 name, model_path = choose_model(catalog, tried)
                 ctx_size = catalog.context_choice()
-                print(f"Starting {model_path.name}. Keep this window open while you use Jason Local AI.", flush=True)
+                print(f"Starting {model_path.name}. Keep this window open while you use Jason Local AI. "
+                      "The first start after switching the computer on can take a few minutes.", flush=True)
                 catalog.update(launched_model=name, last_launch={"model": name, "status": "starting", "at": stamp()})
                 try:
                     runner.start(name, model_path, ctx_size)

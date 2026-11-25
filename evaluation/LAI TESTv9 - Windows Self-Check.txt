@@ -1,0 +1,51 @@
+Observed on Jason's Windows laptop by Claude Code, 2026-11-25, with the real llama.cpp b12211 CUDA build and Qwen3.5-4B-Q4_K_M.gguf on the RTX 4070. LAI_DATA_DIR pointed at a throwaway folder, so the real data folder was not read.
+An earlier run the same morning (08:43, PC heavily loaded) failed two items: 5 tests timed out under load (all pass on rerun) and the model did not report ready within the old 90-second limit (about 60 s passed before loading even began). The limit is now 300 s; a manual warm start took 11 s, this run 36 s.
+
+Jason Local AI - self-check report
+LAI version 0.1.8 | 2026-11-25 08:57 | Python 3.15.2 | Windows 11 (10.0.26200)
+Result: 15 passed, 0 failed, 0 skipped.
+Projects, chats and documents were not read. Synthetic test text only. Home folder shown as ~.
+
+SUMMARY
+  PASS    Automated tests on this computer - 145 tests in 280.954 s
+  PASS    llama-server.exe found - llama-b12211-bin-win-cuda-12.4-x64
+  PASS    Model files found - 1 usable of 1 .gguf file(s)
+  PASS    NVIDIA GPU visible - NVIDIA GeForce RTX 4070 Laptop GPU, 8,188 MiB, driver 596.36
+  PASS    Start the model - Qwen3.5-4B-Q4_K_M.gguf ready in 36.0 s
+  PASS    Model reports its file name (--alias) - Qwen3.5-4B-Q4_K_M.gguf
+  PASS    Model reports its working memory - 4,096 tokens
+  PASS    Model counts tokens (/tokenize) - 10 tokens for a nine-word sentence
+  PASS    Short direct answer - 0.9 s, 17.9 tokens per second
+  PASS    Speed on a longer answer - 5.3 s, 31.8 tokens per second
+  PASS    Message through the app - answered by Qwen3.5-4B-Q4_K_M.gguf, exchange saved in the temporary folder
+  PASS    Reply appears while it is written (streaming) - 70 pieces
+  PASS    Stop button ends a reply - stopped after 13 pieces in 1.5 s; what had arrived was saved
+  PASS    Long document conversation fits the working memory - three messages with a 7,087-character excerpt; earlier messages left out: [0, 8, 10]
+  PASS    Stop the model cleanly - process ended and port 8080 is free
+
+LOCAL FILES
+  App folder: ~\Claude-Plugin-Test\jason-local-ai
+  Runtime folder: ~\Desktop\LOCAL AI
+  Model folder: ~\Desktop\LOCAL AI
+  Environment overrides set: LAI_DATA_DIR
+  llama-server: ~\Desktop\LOCAL AI\llama-b12211-bin-win-cuda-12.4-x64\llama-server.exe
+    Qwen3.5-4B-Q4_K_M.gguf | 2.71 GB | qwen35
+  Chosen for next launch: Qwen3.5-4B-Q4_K_M.gguf | working memory 4,096 tokens
+
+MODEL
+  Short direct answer: finish=stop | READY
+  Speed on a longer answer: finish=stop | 1. The lighthouse keeper tended to the great glass lantern, winding the clockwork to ensure the beam swept the dark waters every thirty seconds. 2. He spent his
+
+APP CHECK (TEMPORARY DATA FOLDER)
+  Message 1: 0 earlier messages left out, cut off=False, 24.1 tokens per second | The Willow Street footbridge reopened on 9 March 2031.
+  Message 2: 8 earlier messages left out, cut off=False, 25.0 tokens per second | The Willow Street footbridge reopened on 9 March 2031.
+  Message 3: 10 earlier messages left out, cut off=False, 18.2 tokens per second | The Willow Street footbridge reopened on 9 March 2031.
+
+MODEL START AND STOP
+  Command: --model ~\Desktop\LOCAL AI\Qwen3.5-4B-Q4_K_M.gguf --alias Qwen3.5-4B-Q4_K_M.gguf --host 127.0.0.1 --port 8080 --ctx-size 4096 --device CUDA0 --gpu-layers 99 --reasoning off
+  GPU memory before loading: 0 MiB used of 8,188 MiB
+  GPU memory after loading: 3,121 MiB used of 8,188 MiB
+  GPU memory after the messages: 3,129 MiB used of 8,188 MiB
+  GPU memory after stopping: 0 MiB used of 8,188 MiB
+  Selected lines from the model log:
+  0.35.395.042 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 4096, kv_unified = 'true'
