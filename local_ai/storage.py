@@ -23,6 +23,17 @@ NEW_CHAT = "New chat"
 EARLIER_CHAT = "Earlier chat"
 
 
+def _copy_database(source, target: Path) -> None:
+    """Copies a whole SQLite database with SQLite's own backup. A "file:" source is opened as a URI."""
+    src = sqlite3.connect(source, uri=str(source).startswith("file:"), timeout=10)
+    dst = sqlite3.connect(target, timeout=10)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+
+
 class Store:
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -410,16 +421,16 @@ class Store:
 
     # ---- backup and restore ---------------------------------------------
     def backup_to(self, destination: Path) -> None:
-        """A consistent copy, taken with SQLite's own backup, safe while the app is running."""
+        """A consistent copy, taken with SQLite's own backup, safe while the app is running.
+        It is written under a temporary name first, so an interrupted backup never looks like a finished one."""
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        source = sqlite3.connect(self.path, timeout=10)
-        target = sqlite3.connect(destination)
+        part = destination.with_name(destination.name + ".part")
         try:
-            source.backup(target)
+            _copy_database(self.path, part)
+            part.replace(destination)
         finally:
-            target.close()
-            source.close()
+            part.unlink(missing_ok=True)
 
     @staticmethod
     def inspect_backup(path: Path) -> dict:
@@ -441,17 +452,28 @@ class Store:
         finally:
             db.close()
 
-    def restore_from(self, path: Path) -> None:
-        """Replace the live data with a backup's contents, then bring its schema up to date."""
+    def restore_from(self, path: Path, rollback: Path | None = None) -> None:
+        """Replace the live data with a backup's contents. The backup is copied and brought up to date beside
+        the live database first, so a backup that cannot be read or upgraded never touches the live data.
+        If replacing the live data still fails, the `rollback` copy (taken just before) is put back."""
         self.inspect_backup(path)
-        source = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=10)
-        target = sqlite3.connect(self.path, timeout=10)
+        staged = self.path.with_name(self.path.name + ".restoring")
         try:
-            source.backup(target)
+            staged.unlink(missing_ok=True)
+            _copy_database(f"{Path(path).resolve().as_uri()}?mode=ro", staged)
+            Store(staged)                        # runs the schema upgrade on the copy
+            self.inspect_backup(staged)
+            try:
+                _copy_database(staged, self.path)
+                self.setup()
+            except (OSError, sqlite3.Error):
+                if rollback is None:
+                    raise
+                _copy_database(rollback, self.path)
+                self.setup()
+                raise
         finally:
-            target.close()
-            source.close()
-        self.setup()
+            staged.unlink(missing_ok=True)
 
     def export(self) -> dict:
         projects = self.projects()

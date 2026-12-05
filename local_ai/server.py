@@ -1,6 +1,7 @@
 """Single-user, loopback-only API and static interface. No external dependencies."""
 
 from collections import OrderedDict
+from contextlib import contextmanager
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -8,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import sys
 import threading
 from urllib.parse import parse_qs, quote, urlsplit
@@ -100,19 +102,35 @@ def model_status(catalog: ModelCatalog, model: LocalModel, runner=None) -> dict:
 
 
 class _Generating:
-    """Counts replies in progress, so a model is never switched in the middle of one."""
+    """Counts replies in progress, so a model is never switched, or a backup restored, in the middle of one."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self.count = 0
+        self.paused = False
 
     def __enter__(self):
         with self._lock:
+            if self.paused:
+                raise ValueError("A backup is being restored. Send your message again in a moment.")
             self.count += 1
 
     def __exit__(self, *_exc):
         with self._lock:
             self.count -= 1
+
+    @contextmanager
+    def paused_for(self, busy_message: str):
+        """No reply may be running when this starts, and none can start until it ends."""
+        with self._lock:
+            if self.count:
+                raise ValueError(busy_message)
+            self.paused = True
+        try:
+            yield
+        finally:
+            with self._lock:
+                self.paused = False
 
 
 def make_server(store: Store, model: LocalModel, port: int = 8765,
@@ -121,6 +139,7 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
     # The model choice is kept in a small JSON file beside the SQLite database, never inside it.
     catalog = catalog or ModelCatalog(store.path.parent / SETTINGS_FILE, default_runtime_dir())
     generating = _Generating()
+    backup_lock = threading.Lock()   # one backup or restore at a time
     active: dict[str, StreamControl] = {}
     active_lock = threading.Lock()
     # What was last sent to the model in each chat. Memory only: never written to disk, gone when the app stops.
@@ -400,20 +419,25 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                         raise ValueError("Unknown project.")
                     result = {"results": store.search_sources(code, payload.get("query", ""))}
                 elif route == "/api/backups/create":
-                    name = new_backup_name(store)
-                    store.backup_to(backup_dir(store) / name)
+                    with backup_lock:
+                        name = new_backup_name(store)
+                        store.backup_to(backup_dir(store) / name)
                     result = {"created": name, "folder": str(backup_dir(store)), "backups": list_backups(store)}
                 elif route == "/api/backups/restore":
                     name = payload.get("name", "")
                     path = backup_dir(store) / name if isinstance(name, str) else None
                     if not isinstance(name, str) or not BACKUP_NAME.fullmatch(name) or not path.is_file():
                         raise ValueError("Choose a backup from the list.")
-                    if generating.count:
-                        raise ValueError("Wait for the current reply to finish, or press Stop, before restoring.")
-                    Store.inspect_backup(path)
-                    safety = new_backup_name(store, " before restore")
-                    store.backup_to(backup_dir(store) / safety)     # so a restore can itself be undone
-                    store.restore_from(path)
+                    with backup_lock, generating.paused_for(
+                            "Wait for the current reply to finish, or press Stop, before restoring."):
+                        Store.inspect_backup(path)
+                        safety = new_backup_name(store, " before restore")
+                        store.backup_to(backup_dir(store) / safety)     # so a restore can itself be undone
+                        try:
+                            store.restore_from(path, rollback=backup_dir(store) / safety)
+                        except (OSError, sqlite3.Error, ValueError) as exc:
+                            raise ValueError("That backup could not be restored, so nothing was changed. "
+                                             f"({exc})") from exc
                     with last_sent_lock:
                         last_sent.clear()
                     result = {"restored": name, "safety_backup": safety, "backups": list_backups(store)}
