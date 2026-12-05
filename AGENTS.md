@@ -32,3 +32,10 @@
 3. Add source-citation checks and a memory inspector, then tightly scoped tools.
 4. Consider small LoRA experiments only after a baseline establishes a repeatable unmet need.
 
+
+## Working with ChatGPT (added 2026-12-05)
+
+- Paired ChatGPT conversation: the matching Local AI work conversation in Jason's ChatGPT project **Video Games** (for example "Local AI - Work"), overseen by **123 - Master Games & Software - Rebuild**. Claude Code does most of the programming; ChatGPT reviews and plans from what is pushed here.
+- Both sides record what they changed, what comes next and what they need from the other in `GPT-CLAUDE-LOG.md`, newest entry first.
+- Before editing, fetch and read the newest branches and `GPT-CLAUDE-LOG.md`. Keep work that ChatGPT or Vibe pushed; never overwrite or revert work you did not make.
+- Push working branches to GitHub so ChatGPT can read them. Merging into `main` still needs Jason's explicit approval.
