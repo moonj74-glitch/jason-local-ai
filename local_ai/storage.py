@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from .citations import EVIDENCE_MARKER, split_user_message
 from .search import chunk_text, rank
 
 
@@ -20,6 +21,28 @@ def now() -> str:
 
 NEW_CHAT = "New chat"
 EARLIER_CHAT = "Earlier chat"
+
+
+def present_message(message: dict) -> dict:
+    """Adds "prompt" and "evidence" to a user message, and shows its content as before 0.1.8.
+
+    A message saved by 0.1.8 or later keeps the question and its excerpts in separate columns, so a
+    marker line typed into either can no longer split it in the wrong place. Older messages are split
+    at their last marker line, as before. "content" stays exactly what 0.1.7 saved (the question, then
+    the marker line and the excerpts when there are any), which the chat view and the model's history
+    show unchanged.
+    """
+    if message.get("role") != "user":
+        return message
+    if message.get("evidence") is None:
+        prompt, evidence = split_user_message(message["content"])
+    else:
+        prompt, evidence = message["content"], message["evidence"]
+        if evidence or EVIDENCE_MARKER in prompt:
+            # Exactly the text 0.1.7 stored, so the chat view and history are unchanged.
+            message["content"] = prompt + EVIDENCE_MARKER + evidence
+    message["prompt"], message["evidence"] = prompt, evidence
+    return message
 
 
 class Store:
@@ -116,6 +139,10 @@ class Store:
         if "hidden" not in columns:
             # A replaced (regenerated) reply is kept, hidden, instead of being deleted.
             db.execute("ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+        if "evidence" not in columns:
+            # 0.1.8: a question's excerpts are kept in their own column. NULL marks an older
+            # message, whose excerpts follow a marker line inside the content.
+            db.execute("ALTER TABLE messages ADD COLUMN evidence TEXT")
         db.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id)")
         orphans = db.execute(
             "SELECT project_code, MIN(created_at) AS first FROM messages WHERE conversation_id IS NULL GROUP BY project_code"
@@ -303,11 +330,15 @@ class Store:
                     f"SELECT * FROM (SELECT * FROM messages WHERE {where} ORDER BY id DESC LIMIT ?) ORDER BY id",
                     (*values, limit),
                 ).fetchall()
-            return [dict(r) for r in rows]
+            return [present_message(dict(r)) for r in rows]
 
     def save_exchange(self, code: str, user_text: str, assistant_text: str,
-                      conversation_id: int | None = None) -> int:
-        """Save one question and reply in a chat (the newest one when not given). Returns the chat id."""
+                      conversation_id: int | None = None, evidence: str | None = None) -> int:
+        """Save one question and reply in a chat (the newest one when not given). Returns the chat id.
+
+        With evidence (even empty), user_text is the question alone and the excerpts are stored apart
+        from it. Without, user_text is an older-style message whose excerpts follow the marker line.
+        """
         if not self.project(code):
             raise ValueError("Unknown project.")
         if conversation_id is None:
@@ -316,13 +347,14 @@ class Store:
             raise ValueError("That chat is not in this project.")
         with self.connection() as db:
             db.executemany(
-                "INSERT INTO messages(project_code,role,content,created_at,conversation_id) VALUES(?,?,?,?,?)",
-                [(code, "user", user_text, now(), conversation_id), (code, "assistant", assistant_text, now(), conversation_id)],
+                "INSERT INTO messages(project_code,role,content,created_at,conversation_id,evidence) VALUES(?,?,?,?,?,?)",
+                [(code, "user", user_text, now(), conversation_id, evidence),
+                 (code, "assistant", assistant_text, now(), conversation_id, None)],
             )
             title = db.execute("SELECT title FROM conversations WHERE id=?", (conversation_id,)).fetchone()["title"]
             if title == NEW_CHAT:
-                head = user_text.rpartition("\n\n[Supplied evidence]\n")
-                prompt = " ".join((head[0] if head[1] else user_text).split())
+                question = user_text if evidence is not None else split_user_message(user_text)[0]
+                prompt = " ".join(question.split())
                 db.execute("UPDATE conversations SET title=? WHERE id=?",
                            (prompt[:60] + ("…" if len(prompt) > 60 else "") or NEW_CHAT, conversation_id))
         return conversation_id
