@@ -416,6 +416,9 @@ async function selectProject(code) {
   if (request !== projectRequest || state.busy) return;
   if (state.current !== code) {
     if ($("source-dialog").open) $("source-dialog").close();
+    handoff.passages = [];             // a handoff never mixes projects
+    clearHandoffPreview();
+    $("handoff-count").textContent = "0";
     ledgerDrafts.set(state.current, [$("entry-status").value, $("entry-body").value, $("entry-source").value]);
     const [entryStatus, body, source] = ledgerDrafts.get(code) || ["proposed", "", ""];
     $("entry-status").value = entryStatus;
@@ -769,7 +772,10 @@ function renderSearch(results, query) {
       $("source-status").textContent = ok ? "Passage added to this message's evidence." : "That passage will not fit in the evidence box. Remove something first.";
       if (ok) { add.disabled = true; add.textContent = "Added"; }
     });
-    card.append(add);
+    const toHandoff = element("button", "Add to handoff", "secondary-button");
+    toHandoff.type = "button";
+    toHandoff.addEventListener("click", () => { $("source-status").textContent = addToHandoff(result); });
+    card.append(add, toHandoff);
     box.append(card);
   }
 }
@@ -791,6 +797,96 @@ $("source-query").addEventListener("keydown", (event) => {
   if (event.key === "Enter") { event.preventDefault(); searchSources($("source-query").value); }
 });
 $("search-from-message").addEventListener("click", () => searchSources($("message").value));
+
+// ---- Handoff packet: built on this computer from chosen passages; nothing is sent ----
+const handoff = { passages: [], previewKey: "", packet: "" };
+
+function handoffNote(text, isError = false) {
+  $("handoff-note").textContent = text;
+  $("handoff-note").style.color = isError ? "var(--danger)" : "var(--green)";
+}
+
+function handoffRequest() {
+  return { project_code: state.current, checkpoint_id: Number($("handoff-checkpoint").value) || null,
+    passages: handoff.passages.map(({ source_id, position }) => ({ source_id, position })),
+    owner: $("handoff-owner").value, question: $("handoff-question").value, changes: $("handoff-changes").value,
+    next_action: $("handoff-next").value, acceptance: $("handoff-acceptance").value };
+}
+
+function clearHandoffPreview() {
+  handoff.previewKey = "";
+  handoff.packet = "";
+  $("handoff-text").value = "";
+  $("handoff-facts").textContent = "";
+  $("handoff-copy").disabled = true;
+}
+
+function renderHandoff() {
+  $("handoff-count").textContent = String(handoff.passages.length);
+  const box = $("handoff-passages");
+  box.replaceChildren();
+  if (!handoff.passages.length) box.append(element("p", "No passages chosen yet. Find passages, then press “Add to handoff”.", "helper"));
+  handoff.passages.forEach((passage, index) => {
+    const row = element("article", undefined, "search-result");
+    row.append(element("strong", passage.label));
+    const remove = element("button", "Remove", "secondary-button");
+    remove.type = "button";
+    remove.addEventListener("click", () => { handoff.passages.splice(index, 1); clearHandoffPreview(); renderHandoff(); });
+    row.append(remove);
+    box.append(row);
+  });
+  const select = $("handoff-checkpoint");
+  const keep = select.value;
+  const accepted = state.ledger.filter((entry) => entry.status === "accepted");
+  select.replaceChildren(new Option(accepted.length ? "Choose an accepted record…" : "No accepted records in this project", ""));
+  for (const entry of accepted) select.append(new Option(`#${entry.id}: ${entry.body.slice(0, 90)}`, String(entry.id)));
+  select.value = accepted.some((entry) => String(entry.id) === keep) ? keep : "";
+}
+
+function addToHandoff(result) {
+  if (handoff.passages.some((p) => p.source_id === result.source_id && p.position === result.position)) return "That passage is already in the handoff.";
+  if (handoff.passages.length >= 20) return "A handoff holds at most 20 passages. Remove one first.";
+  handoff.passages.push({ source_id: result.source_id, position: result.position,
+    label: `${result.name} (saved source #${result.source_id}), passage ${result.position + 1}` });
+  clearHandoffPreview();
+  renderHandoff();
+  return "Passage added to the handoff packet.";
+}
+
+$("open-handoff").addEventListener("click", () => { renderHandoff(); handoffNote(""); $("handoff-dialog").showModal(); });
+$("close-handoff").addEventListener("click", () => $("handoff-dialog").close());
+for (const kind of ["input", "change"]) $("handoff-form").addEventListener(kind, clearHandoffPreview);
+$("handoff-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearHandoffPreview();
+  const key = JSON.stringify(handoffRequest());
+  handoffNote("Building the preview on this computer…");
+  try {
+    const result = await api("/api/handoff/preview", JSON.parse(key));
+    if (JSON.stringify(handoffRequest()) !== key) { handoffNote("Your choices changed while the preview was built. Press Preview handoff again.", true); return; }
+    handoff.packet = result.packet;
+    handoff.previewKey = key;
+    $("handoff-text").value = result.packet;
+    $("handoff-facts").textContent = `${result.characters.toLocaleString()} characters · ${result.excerpts} excerpt${result.excerpts === 1 ? "" : "s"}`;
+    $("handoff-copy").disabled = false;
+    handoffNote("Preview ready. Nothing has been copied or sent.");
+  } catch (error) { handoffNote(error.message, true); }
+});
+$("handoff-copy").addEventListener("click", async () => {
+  if (!handoff.packet || JSON.stringify(handoffRequest()) !== handoff.previewKey) {
+    clearHandoffPreview();
+    handoffNote("The preview is out of date. Press Preview handoff first.", true);
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(handoff.packet);
+    handoffNote("Copied the previewed packet.");
+  } catch (_error) {
+    $("handoff-text").focus();
+    $("handoff-text").select();
+    handoffNote("The browser blocked copying. The packet is selected in the preview box: press Ctrl+C to copy it.", true);
+  }
+});
 
 // ---- What the model is (or was) told ----
 function renderContext(data, title) {

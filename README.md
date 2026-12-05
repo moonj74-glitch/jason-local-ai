@@ -2,7 +2,7 @@
 
 An early, inspectable Windows-first local AI application for Jason Moon.
 
-**Current status:** v0.1.8 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes from two reviews, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, and backup and restore; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
+**Current status:** v0.1.8 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes from two reviews, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, backup and restore, and a local handoff packet; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
 
 ## What it already does
 
@@ -119,6 +119,10 @@ Each record in the decision ledger has **Change**. You can move it between propo
 
 Under **Sources and excerpts**, type words and choose **Find**, or choose **Find passages for my message** to search with what you have typed. The app searches only this project's saved sources and shows up to five passages, best first, with the words that matched (word endings are matched too, so “reopen” finds “reopened”). Nothing is added to a message unless you choose **Add to chat**. Search is by words, not meaning: a passage that says the same thing in other words may not be found.
 
+### Handoff packet
+
+To hand a question to another assistant or person without re-explaining the project, choose **Add to handoff** on the passages you want, then **Prepare handoff packet**. Pick the accepted record that is the starting point, enter who it is for, the question and the next action (and, if you like, what changed since and how to check the result), and choose **Preview handoff**. The packet lists the accepted record with its reference, every hold in the project marked HELD, and each passage with its source, passage number and character positions, quoted so it reads as information rather than instructions. File versions are not recorded, so the packet says so. The preview is built on this computer and nothing is sent; **Copy packet** copies exactly the previewed text, and any change you make clears the preview first.
+
 ### Citation check
 
 Under a reply that quotes text or cites a saved source number, a short line reports how many quotations were found in the excerpts sent with that question, and lists any that were not. It also flags a “saved source #N” that was not among the excerpts. It is a mechanical check: it cannot judge paraphrases or whether a found quote is used fairly.
@@ -129,7 +133,7 @@ Under a reply that quotes text or cites a saved source number, a short line repo
 
 ### Backups and restore
 
-**Backups and restore** (left side) makes a complete copy of your projects, chats, memory records, record history and saved sources in a `backups` folder inside your data folder, and lists the backups with their contents. **Restore** replaces all current data with a backup, after first making a backup of the current data, so a restore can itself be undone. A backup can also be downloaded. To move to another computer, copy a backup file into that computer's `backups` folder and restore it there. The model choice is not part of a backup.
+**Backups and restore** (left side) makes a complete copy of your projects, chats, memory records, record history and saved sources in a `backups` folder inside your data folder, and lists the backups with their contents. **Restore** replaces all current data with a backup, after first making a backup of the current data, so a restore can itself be undone. The backup is checked and brought up to date on a side copy before your data is touched; if the restore still fails, your data is put back as it was. Backups and restores run one at a time, and no reply can start during a restore. A backup can also be downloaded. To move to another computer, copy a backup file into that computer's `backups` folder and restore it there. The model choice is not part of a backup.
 
 ## Run automated tests in the source folder
 

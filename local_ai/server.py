@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from . import __version__
 from .citations import EVIDENCE_MARKER, check as check_citations, split_user_message
 from .documents import MAX_FILE_BYTES, MAX_SOURCE_REQUEST_BYTES, read_source
+from .handoff import build_packet
 from .model import HISTORY_MESSAGES, LocalModel, ModelUnavailable, StreamControl, build_context
 from .models import SETTINGS_FILE, ModelCatalog, default_runtime_dir
 from .storage import Store
@@ -418,6 +419,8 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                     if not isinstance(code, str) or not store.project(code):
                         raise ValueError("Unknown project.")
                     result = {"results": store.search_sources(code, payload.get("query", ""))}
+                elif route == "/api/handoff/preview":
+                    result = build_packet(store, code, payload)     # in memory: no model call, nothing saved
                 elif route == "/api/backups/create":
                     with backup_lock:
                         name = new_backup_name(store)

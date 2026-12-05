@@ -401,6 +401,18 @@ class Store:
             ).fetchone()
             return dict(row) if row else None
 
+    def passage(self, code: str, source_id, position) -> dict | None:
+        """One saved passage with its source's details, only if both belong to project `code`."""
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT p.source_id, p.position, p.start, p.end, s.name, s.text_digest, s.created_at, "
+                "substr(s.body, p.start + 1, p.end - p.start) AS text "
+                "FROM source_passages p JOIN sources s ON s.id = p.source_id "
+                "WHERE p.project_code=? AND s.project_code=? AND p.source_id=? AND p.position=?",
+                (code, code, source_id, position),
+            ).fetchone()
+            return dict(row) if row else None
+
     def search_sources(self, code: str, query: str, limit: int = 5) -> list[dict]:
         """The passages in this project's saved sources that best match `query`. Other projects are never read."""
         if not isinstance(query, str) or not query.strip():

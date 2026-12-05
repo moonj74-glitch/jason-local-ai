@@ -54,6 +54,7 @@
           </div>
           <button id="search-from-message" type="button" class="secondary-button">Find passages for my message</button>
           <div id="search-results" class="search-results" aria-live="polite"></div>
+          <button id="open-handoff" type="button" class="secondary-button">Prepare handoff packet (<span id="handoff-count">0</span> passages)</button>
           <p id="source-status" class="helper" role="status"></p>
           <label for="evidence-text">Include source title, edition, page or other locator when known.</label>
           <textarea id="evidence-text" rows="4" maxlength="12000" placeholder="Source: ...\nPage or section: ...\nExcerpt: ..."></textarea>
@@ -151,6 +152,32 @@
     <p class="helper">Restoring replaces all current data with the backup, after first saving a backup of the current data. To restore on another computer, copy a backup file into its backups folder. The model choice is not part of a backup.</p>
     <p id="backup-note" class="notice" role="status"></p>
     <div class="dialog-actions"><button id="close-backups" type="button" class="secondary-button">Close</button></div>
+  </dialog>
+  <dialog id="handoff-dialog" class="project-dialog wide-dialog" aria-labelledby="handoff-title">
+    <h2 id="handoff-title">Handoff packet</h2>
+    <p class="helper">Built on this computer from the passages and records you choose. Nothing is sent, and nothing is copied until you press Copy packet.</p>
+    <form id="handoff-form">
+      <h3>Chosen passages</h3>
+      <div id="handoff-passages" class="search-results"></div>
+      <label for="handoff-checkpoint">Accepted checkpoint</label>
+      <select id="handoff-checkpoint"></select>
+      <label for="handoff-owner">Owner (who will take this on)</label>
+      <input id="handoff-owner" maxlength="4000">
+      <label for="handoff-question">Question</label>
+      <textarea id="handoff-question" rows="2" maxlength="4000"></textarea>
+      <label for="handoff-changes">Changes since the checkpoint (optional; marked as supplied by you)</label>
+      <textarea id="handoff-changes" rows="2" maxlength="4000"></textarea>
+      <label for="handoff-next">Next action</label>
+      <textarea id="handoff-next" rows="2" maxlength="4000"></textarea>
+      <label for="handoff-acceptance">Acceptance check (optional)</label>
+      <textarea id="handoff-acceptance" rows="2" maxlength="4000"></textarea>
+      <div class="dialog-actions"><button type="submit" class="primary-button">Preview handoff</button><button id="handoff-copy" type="button" class="secondary-button" disabled>Copy packet</button></div>
+    </form>
+    <p id="handoff-facts" class="helper" role="status"></p>
+    <label for="handoff-text">Preview</label>
+    <textarea id="handoff-text" rows="12" readonly></textarea>
+    <p id="handoff-note" class="notice" role="status"></p>
+    <div class="dialog-actions"><button id="close-handoff" type="button" class="secondary-button">Close</button></div>
   </dialog>
   <dialog id="source-dialog" class="project-dialog" aria-labelledby="source-name">
     <h2 id="source-name">Saved source</h2>
