@@ -194,9 +194,9 @@ class LauncherFailureTests(unittest.TestCase):
         self.during_serve = None
         self.catalog = ModelCatalog(self.data / SETTINGS_FILE, self.runtime)
 
-    def popen(self, command, cwd=None):
+    def popen(self, command, cwd=None, env=None):
         alias = command[command.index("--alias") + 1]
-        process = FakeProcess(command, self.behaviour.get(alias, "ready"), cwd)
+        process = FakeProcess(command, self.behaviour.get(alias, "ready"), cwd, env)
         self.processes.append(process)
         return process
 

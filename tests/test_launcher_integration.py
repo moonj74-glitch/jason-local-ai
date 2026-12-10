@@ -36,11 +36,24 @@ class FakeLlama(BaseHTTPRequestHandler):
     redirect_health = False
     completion = None
     redirect_target = ""
+    key = ""     # set from the key the launcher passes, as llama.cpp's --api-key would
+
+    def locked(self) -> bool:
+        if FakeLlama.key and self.path != "/health" and self.headers.get("Authorization") != f"Bearer {FakeLlama.key}":
+            raw = json.dumps({"error": {"code": 401, "message": "Invalid API Key", "type": "authentication_error"}}).encode()
+            self.send_response(401)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return True
+        return False
 
     def log_message(self, *_args):
         pass
 
     def do_GET(self):
+        if self.locked():
+            return
         if self.path == "/health" and FakeLlama.redirect_health:
             self.send_response(302)
             self.send_header("Location", FakeLlama.redirect_target + "/health")
@@ -52,6 +65,8 @@ class FakeLlama(BaseHTTPRequestHandler):
 
     def do_POST(self):
         json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.locked():
+            return
         choice = FakeLlama.completion or {"message": {"content": f"Reply from {FakeLlama.alias}."}, "finish_reason": "stop"}
         self.reply({"choices": [choice]})
 
@@ -80,12 +95,14 @@ class RedirectTarget(BaseHTTPRequestHandler):
 
 
 class FakeProcess:
-    """Plays llama-server: 'ready' loads, 'exit' crashes on load, 'redirect' never reports ready."""
+    """Plays llama-server: 'ready' loads, 'exit' crashes on load, 'redirect' never reports ready,
+    'nokey' loads but ignores the key it was given (an old runtime)."""
     live = 0
     max_live = 0
 
-    def __init__(self, command, behaviour, cwd):
-        self.command, self.cwd = command, cwd
+    def __init__(self, command, behaviour, cwd, env=None):
+        self.command, self.cwd, self.env = command, cwd, env or {}
+        FakeLlama.key = "" if behaviour == "nokey" else self.env.get("LLAMA_API_KEY", "")
         self.returncode = None
         self.terminated = False
         FakeLlama.alias = command[command.index("--alias") + 1]
@@ -189,12 +206,12 @@ class LauncherIntegrationTests(unittest.TestCase):
         self.during_serve = None
         self.catalog = ModelCatalog(self.data / SETTINGS_FILE, self.runtime)
 
-    def popen(self, command, cwd=None):
+    def popen(self, command, cwd=None, env=None):
         alias = command[command.index("--alias") + 1]
         behaviour = self.behaviour.get(alias, "ready")
         if callable(behaviour):
             behaviour = behaviour(command)
-        process = FakeProcess(command, behaviour, cwd)
+        process = FakeProcess(command, behaviour, cwd, env)
         self.processes.append(process)
         return process
 
@@ -481,6 +498,63 @@ class LauncherIntegrationTests(unittest.TestCase):
         self.assertIn("No other model that has worked before", printed)
         self.assertEqual(FakeProcess.live, 0)
         self.assertEqual(self.opened, [])
+
+    # ---- the model's per-launch key (LAI PROMPTv13) ----
+    def test_the_model_gets_a_fresh_key_that_never_leaves_the_app(self):
+        seen = []
+
+        def during(client):
+            client.call("/api/chat", {"project_code": "GENERAL", "prompt": "Hello"})   # the app's own key works
+            seen.extend(json.dumps(client.call(path)) for path in
+                        ("/api/bootstrap", "/api/models", "/api/project/GENERAL", "/api/export"))
+            for path in ("/", "/app.js"):
+                with urllib.request.urlopen(client.base + path, timeout=5) as page:
+                    seen.append(page.read().decode("utf-8"))
+            for headers in ({}, {"Authorization": "Bearer wrong-key"}):   # what an unrelated web page could send
+                request = urllib.request.Request(f"http://127.0.0.1:{launcher.MODEL_PORT}/v1/chat/completions",
+                                                 data=b'{"messages": []}', headers=headers, method="POST")
+                with self.assertRaises(urllib.error.HTTPError) as refused:
+                    urllib.request.urlopen(request, timeout=5)
+                self.assertEqual(refused.exception.code, 401)
+                refused.exception.close()
+
+        self.assertEqual(self.launch(during), 0)
+        self.assertEqual(self.launch(), 0)
+        first, second = (process.env["LLAMA_API_KEY"] for process in self.processes)
+        self.assertGreaterEqual(len(first), 40)
+        self.assertNotEqual(first, second, "every launch gets a new key")
+        self.assertNotIn(first, " ".join(self.processes[0].command), "never on the command line")
+        self.assertNotIn("LLAMA_ARG_API_KEY_FILE", self.processes[0].env)
+        self.assertNotEqual(os.environ.get("LLAMA_API_KEY"), first, "never in the app's own environment")
+        self.assertTrue(all(first not in text for text in seen), "never in anything the browser can read")
+        for path in self.data.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(first.encode(), path.read_bytes(), f"never saved: {path.name}")
+
+    def test_a_runtime_that_ignores_the_key_is_stopped_and_not_used(self):
+        self.behaviour = {QWEN: "nokey", OTHER: "nokey"}
+        self.catalog.update(next_model=QWEN, last_working=OTHER)
+        self.catalog.mark_working(OTHER)
+        self.assertEqual(self.launch(), 1)
+        self.assertEqual(self.opened, [], "the app must not open on an unprotected model")
+        self.assertEqual(FakeProcess.live, 0, "every unprotected model process is stopped")
+        self.assertIn("not protected", self.catalog.load()["last_launch"]["message"])
+
+    def test_a_switch_to_an_unprotected_runtime_goes_back_to_the_protected_model(self):
+        self.behaviour = {OTHER: "nokey"}
+
+        def during(client):
+            client.call("/api/models/switch", {"file": OTHER})
+            info = self.wait_switch(client)
+            self.assertEqual(info["switch"]["state"], "failed")
+            self.assertIn("not protected", info["switch"]["message"])
+            self.assertEqual(info["running"]["label"], QWEN)
+            client.call("/api/chat", {"project_code": "GENERAL", "prompt": "Still protected?"})
+
+        self.assertEqual(self.launch(during), 0)
+        keys = {process.env["LLAMA_API_KEY"] for process in self.processes}
+        self.assertEqual(len(keys), 1, "a switch within one launch keeps that launch's key")
+        self.assertEqual(FakeProcess.live, 0)
 
     def test_refuses_a_second_model_server(self):
         with mock.patch.object(launcher, "port_in_use", return_value=True):

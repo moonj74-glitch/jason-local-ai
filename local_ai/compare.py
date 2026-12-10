@@ -156,11 +156,32 @@ def run(model: LocalModel | None = None, out_dir: Path | None = None) -> Path:
 
 
 def main():
+    """Starts the model chosen in the app with a key of its own, compares it, and stops it again."""
+    from . import launcher
+    from .models import SETTINGS_FILE, ModelCatalog, default_runtime_dir
+
+    if launcher.port_in_use(launcher.MODEL_PORT):
+        print(f"Port {launcher.MODEL_PORT} is in use. Close Jason Local AI first: the comparison starts the "
+              "chosen model itself, because a running model answers only the app that started it.")
+        sys.exit(1)
+    process = None
     try:
-        path = run()
-    except ModelUnavailable as exc:
+        executable = launcher.server_executable()
+        catalog = ModelCatalog(default_data_dir() / SETTINGS_FILE, default_runtime_dir())
+        name, model_path = launcher.choose_model(catalog, interactive=False)
+        key = launcher.new_api_key()
+        url = f"http://{launcher.HOST}:{launcher.MODEL_PORT}"
+        print(f"Starting {model_path.name}.", flush=True)
+        process = launcher.start_process(
+            launcher.build_command(executable, model_path, name, catalog.context_choice()), executable, key)
+        launcher.wait_for_model(process, LocalModel(url, timeout=1, api_key=key))
+        path = run(LocalModel(url, api_key=key))
+    except (ModelUnavailable, RuntimeError, ValueError, OSError) as exc:
         print(exc)
         sys.exit(1)
+    finally:
+        if process is not None:
+            launcher.stop(process)
     print(f"\nSaved: {path}")
 
 

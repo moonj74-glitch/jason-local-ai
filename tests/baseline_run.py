@@ -46,8 +46,9 @@ log = open(data / "llama.log", "wb")
 command = launcher.build_command(exe, model_path, model_path.name, 4096)
 R["command"] = " ".join(command[1:]).replace(str(Path.home()), "~")
 started = time.monotonic()
-proc = subprocess.Popen(command, cwd=exe.parent, stdout=log, stderr=subprocess.STDOUT)
-launcher.wait_for_model(proc, LocalModel("http://127.0.0.1:8080", timeout=1))
+key = launcher.new_api_key()
+proc = launcher.start_process(command, exe, key, stdout=log, stderr=subprocess.STDOUT)
+launcher.wait_for_model(proc, LocalModel("http://127.0.0.1:8080", timeout=1, api_key=key))
 R["ready_seconds"] = round(time.monotonic() - started, 1)
 R["gpu_mib_loaded"] = gpu_used()
 
@@ -68,7 +69,7 @@ def watch():   # any TCP connection from the app or the model to a non-loopback 
 
 threading.Thread(target=watch, daemon=True).start()
 
-app = make_server(Store(data / "local-ai.sqlite3"), LocalModel("http://127.0.0.1:8080"), 0,
+app = make_server(Store(data / "local-ai.sqlite3"), LocalModel("http://127.0.0.1:8080", api_key=key), 0,
                   ModelCatalog(data / SETTINGS_FILE, runtime))
 threading.Thread(target=app.serve_forever, daemon=True).start()
 port = app.server_port

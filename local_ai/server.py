@@ -496,6 +496,8 @@ def main():
     with make_server(store, model, port) as server:
         print(f"Jason Local AI {__version__}: http://127.0.0.1:{port}")
         print("All chats and records are local. No cloud provider is configured.")
+        print("This manual start talks to a model server started separately, which is not protected by the app's "
+              "key. For everyday use, start Jason Local AI with Start Jason Local AI.cmd.")
         try:
             server.serve_forever()
         except KeyboardInterrupt:

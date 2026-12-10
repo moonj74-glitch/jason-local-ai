@@ -20,6 +20,7 @@ Paths, in order of precedence:
 
 import os
 from pathlib import Path
+import secrets
 import socket
 import subprocess
 import sys
@@ -75,6 +76,19 @@ def build_command(executable: Path, model_path: Path, alias: str, ctx_size: int 
             "--gpu-layers", "99", "--reasoning", "off"]
 
 
+def new_api_key() -> str:
+    """A fresh key for each launch: other programs and web pages on this computer cannot use the model without it."""
+    return secrets.token_urlsafe(32)
+
+
+def start_process(command: list[str], executable: Path, api_key: str, **options) -> subprocess.Popen:
+    # The key reaches llama-server through its own environment only (LLAMA_API_KEY, from b12211's --help):
+    # never the command line, which other programs can list, and never a file or a lasting setting.
+    env = dict(os.environ, LLAMA_API_KEY=api_key)
+    env.pop("LLAMA_ARG_API_KEY_FILE", None)     # an inherited key file would add keys the app does not hold
+    return subprocess.Popen(command, cwd=executable.parent, env=env, **options)
+
+
 def wait_for_model(process: subprocess.Popen, model: LocalModel) -> None:
     # LocalModel refuses redirects and proxies, so a redirecting /health never counts as ready.
     deadline = time.monotonic() + READY_SECONDS
@@ -83,11 +97,20 @@ def wait_for_model(process: subprocess.Popen, model: LocalModel) -> None:
             raise RuntimeError(f"llama.cpp exited with code {process.returncode}. Check the model log above.")
         try:
             if model.is_ready() and process.poll() is None:
-                return
+                break
         except ModelUnavailable:
             pass
         time.sleep(0.25)
-    raise RuntimeError(f"llama.cpp did not report ready within {READY_SECONDS} seconds. Check the model log above.")
+    else:
+        raise RuntimeError(f"llama.cpp did not report ready within {READY_SECONDS} seconds. Check the model log above.")
+    # Never run unprotected: a runtime that ignored the key, or another server on the port, fails the start.
+    try:
+        protected = model.refuses_without_key()
+    except ModelUnavailable as exc:
+        raise RuntimeError(f"The model server stopped answering after it was ready: {exc}") from exc
+    if not protected:
+        raise RuntimeError("The model server answered a request without the app's key, so it is not protected "
+                           "from other programs and web pages. It was not used.")
 
 
 def stop(process: subprocess.Popen) -> None:
@@ -103,8 +126,8 @@ def stop(process: subprocess.Popen) -> None:
 class ModelRunner:
     """Owns the llama-server process. One model at a time; never two."""
 
-    def __init__(self, executable: Path, catalog: ModelCatalog, model_url: str):
-        self.executable, self.catalog, self.model_url = executable, catalog, model_url
+    def __init__(self, executable: Path, catalog: ModelCatalog, model_url: str, api_key: str):
+        self.executable, self.catalog, self.model_url, self.api_key = executable, catalog, model_url, api_key
         self.process: subprocess.Popen | None = None
         self.name = ""
         self.closed = False
@@ -132,11 +155,11 @@ class ModelRunner:
         with self._lock:
             if self.closed:
                 raise RuntimeError("Jason Local AI is shutting down.")
-            process = subprocess.Popen(build_command(self.executable, model_path, name, ctx_size),
-                                       cwd=self.executable.parent)
+            process = start_process(build_command(self.executable, model_path, name, ctx_size), self.executable,
+                                    self.api_key)
             self.process, self.name = process, name    # registered at once, so close() can always stop it
         try:
-            wait_for_model(process, LocalModel(self.model_url, timeout=1))
+            wait_for_model(process, LocalModel(self.model_url, timeout=1, api_key=self.api_key))
         except BaseException:
             self._stop(process)
             raise
@@ -301,8 +324,9 @@ def main() -> int:
         data_dir = default_data_dir()
         store = Store(data_dir / "local-ai.sqlite3")
         catalog = ModelCatalog(data_dir / SETTINGS_FILE, default_runtime_dir())
-        runner = ModelRunner(executable, catalog, model_url)
-        with make_server(store, LocalModel(model_url), APP_PORT, catalog, runner) as app:
+        api_key = new_api_key()      # this launch only; held in memory, never shown or saved
+        runner = ModelRunner(executable, catalog, model_url, api_key)
+        with make_server(store, LocalModel(model_url, api_key=api_key), APP_PORT, catalog, runner) as app:
             tried: set[str] = set()
             while True:
                 name, model_path = choose_model(catalog, tried)

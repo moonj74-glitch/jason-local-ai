@@ -276,13 +276,13 @@ def check_model_answers(report: Report, model: LocalModel, expected_name: str, r
     report.section("Model", lines)
 
 
-def check_app(report: Report, model_url: str, model_dir: Path | None) -> None:
+def check_app(report: Report, model_url: str, model_dir: Path | None, api_key: str) -> None:
     """The app's own pipeline against the real model, with an empty temporary data folder."""
     lines: list[str] = []
     with tempfile.TemporaryDirectory(prefix="lai-check-") as folder:
         store = Store(Path(folder) / "local-ai.sqlite3")
         catalog = ModelCatalog(Path(folder) / SETTINGS_FILE, model_dir)
-        app = make_server(store, LocalModel(model_url), 0, catalog)
+        app = make_server(store, LocalModel(model_url, api_key=api_key), 0, catalog)
         thread = threading.Thread(target=app.serve_forever, daemon=True)
         thread.start()
         base = f"http://127.0.0.1:{app.server_port}"
@@ -354,7 +354,8 @@ def run(report: Report) -> None:
     catalog = ModelCatalog(default_data_dir() / SETTINGS_FILE, default_runtime_dir())
     executable = check_files(report, catalog)
     model_url = f"http://{launcher.HOST}:{launcher.MODEL_PORT}"
-    model = LocalModel(model_url)
+    api_key = launcher.new_api_key()
+    model = LocalModel(model_url, api_key=api_key)
 
     print("3 of 5: starting the model.", flush=True)
     process = None
@@ -364,8 +365,9 @@ def run(report: Report) -> None:
         log_path = Path(log_folder) / "llama-server.log"
         try:
             if port_in_use(launcher.MODEL_PORT):
-                report.result("Start the model", SKIPPED, "a model is already running; close Jason Local AI and run "
-                                                          "this check again to test starting and stopping")
+                report.result("Start the model", SKIPPED, "a model is already running, and it answers only the app "
+                                                          "that started it; close Jason Local AI and run this check again")
+                return
             elif executable is None:
                 report.result("Start the model", SKIPPED, "llama-server.exe was not found")
                 return
@@ -381,19 +383,21 @@ def run(report: Report) -> None:
                 gpu_used("before loading", lines)
                 started = time.monotonic()
                 with open(log_path, "wb") as log:
-                    process = subprocess.Popen(command, cwd=executable.parent, stdout=log, stderr=subprocess.STDOUT)
+                    process = launcher.start_process(command, executable, api_key, stdout=log, stderr=subprocess.STDOUT)
                 try:
-                    launcher.wait_for_model(process, LocalModel(model_url, timeout=1))
+                    launcher.wait_for_model(process, LocalModel(model_url, timeout=1, api_key=api_key))
                 except RuntimeError as exc:
                     report.result("Start the model", FAIL, str(exc))
                     lines += ["Last lines of the model log:", *log_tail(log_path)]
                     return
                 report.result("Start the model", PASS, f"{expected_name} ready in {time.monotonic() - started:.1f} s")
+                report.result("Model refuses requests without the app's key", PASS,
+                              "a keyless request was answered 401; the key changes every launch and is not saved")
                 gpu_used("after loading", lines)
 
             print("4 of 5: sending synthetic messages to the model and through the app.", flush=True)
             check_model_answers(report, model, expected_name, requested_ctx)
-            check_app(report, model_url, catalog.model_dir())
+            check_app(report, model_url, catalog.model_dir(), api_key)
             gpu_used("after the messages", lines)
         finally:
             if process is not None:

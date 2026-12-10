@@ -94,7 +94,7 @@ class StreamControl:
 
 
 class LocalModel:
-    def __init__(self, base_url: str | None = None, timeout: int = 120):
+    def __init__(self, base_url: str | None = None, timeout: int = 120, api_key: str = ""):
         base_url = (base_url or os.getenv("LAI_MODEL_URL", "http://127.0.0.1:8080")).rstrip("/")
         parsed = urlsplit(base_url)
         try:
@@ -106,6 +106,8 @@ class LocalModel:
             raise ValueError("Model endpoint must be an HTTP server at 127.0.0.1 with an explicit port.")
         self.base = f"http://127.0.0.1:{port}"
         self.timeout = timeout
+        # The model server's per-launch key. Held in memory only; never sent anywhere but this server.
+        self.api_key = api_key
         # Ignore system HTTP_PROXY settings; a local model request must never
         # pass through a configured corporate or cloud proxy.
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
@@ -123,7 +125,7 @@ class LocalModel:
             self.base + route,
             data=payload,
             method=method,
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers=self._headers("application/json"),
         )
         try:
             with self.opener.open(request, timeout=timeout or self.timeout) as response:
@@ -150,6 +152,27 @@ class LocalModel:
                 f"The local model server at {self.base} is unavailable or returned an invalid response. "
                 "Start the downloaded llama.cpp server. No cloud fallback was used."
             ) from exc
+
+    def _headers(self, accept: str) -> dict:
+        headers = {"Content-Type": "application/json", "Accept": accept}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def refuses_without_key(self) -> bool:
+        """True when the server answers a keyless request with 401. /tokenize is used: it is protected and
+        generates nothing."""
+        request = urllib.request.Request(self.base + "/tokenize", data=b'{"content": "x"}', method="POST",
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with self.opener.open(request, timeout=self.timeout) as response:
+                response.read(65536)
+            return False
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            return exc.code == 401
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ModelUnavailable(f"The local model server at {self.base} is unavailable.") from exc
 
     def _rejection(self, code: int, raw: bytes) -> ModelRejected:
         try:
@@ -347,7 +370,7 @@ class LocalModel:
         finished = False
         try:
             connection.request("POST", "/v1/chat/completions", body=body,
-                               headers={"Content-Type": "application/json", "Accept": "text/event-stream"})
+                               headers=self._headers("text/event-stream"))
             control.attach(connection)
             response = connection.getresponse()
             if 300 <= response.status < 400:

@@ -39,6 +39,8 @@ This launcher uses the RTX 4070 as `CUDA0` and runs Qwen in direct-answer mode. 
 4. If the new model will not load, the app starts the previous model again and says why. **Switch back to … now** returns to the most recent other model that worked.
 5. The chosen model is also the one that starts next time. If it is missing or fails at startup, the launcher window says why and offers the last working model with a single Enter.
 
+Each launch gives the model a new random key that only this app holds, so other programs and web pages on the computer cannot use the model (llama.cpp answers them with 401). The key is passed to llama.cpp through its own environment, never shown, logged or saved, and a model server that answers without it is not used.
+
 A model is never switched while a reply is being written; press **Stop** first. Only one model runs at a time. The choice is stored in `model-settings.json` beside `local-ai.sqlite3` in the data folder. Choosing a model never changes projects, documents, instructions, chats or the ledger. Every model starts with the same launcher flags (`--device CUDA0 --gpu-layers 99 --reasoning off`, and `--ctx-size 4096` unless a larger working memory is chosen). Setting precedence: `LAI_MODEL_FILE` overrides the app's choice and turns off in-app switching (the app shows a warning); `LAI_SERVER_EXE` overrides the CUDA folder search; `LAI_RUNTIME_DIR` changes the default folder. When the app is started manually (`py -3 -m local_ai` with a separate model server), the panel saves the choice for the next launch instead.
 
 ### Replies and the Stop button
@@ -57,9 +59,11 @@ The launcher starts the model with 4,096 tokens, as in APPv3. **Model → Workin
 
 ### Compare models on synthetic prompts
 
-With LAI running, double-click `compare-models.cmd`. It sends three synthetic prompts (an ordinary question, a candid adult-relationships question and a source-grounding question) twice each: bare to llama.cpp, and wrapped in LAI's instructions. It uses no project data and saves a report under `comparisons` in the data folder, with answers, a rough answered/declined label, seconds, tokens per second and `nvidia-smi` GPU memory. Read the answers; the labels are only a first pass. See `evaluation/LAI TESTv2 - Model Comparison.md`.
+Close LAI, then double-click `compare-models.cmd`. It starts the model chosen in the app with a key of its own, sends three synthetic prompts (an ordinary question, a candid adult-relationships question and a source-grounding question) twice each: bare to llama.cpp, and wrapped in LAI's instructions. It then stops the model. It uses no project data and saves a report under `comparisons` in the data folder, with answers, a rough answered/declined label, seconds, tokens per second and `nvidia-smi` GPU memory. Read the answers; the labels are only a first pass. See `evaluation/LAI TESTv2 - Model Comparison.md`.
 
 ### Manual startup
+
+This older two-window route starts the model **without the app's key**: while it runs, any web page open on this computer can use the model. Use **Start Jason Local AI.cmd** for everyday use; keep this route for troubleshooting.
 
 1. Obtain the GitHub source folder and download the two model-runtime items above to a chosen local drive.
 2. Double-click `start-model.cmd` and paste the full paths to `llama-server.exe` and the `.gguf` model when asked. Keep the matching CUDA DLLs beside the executable if that release requires them. The equivalent direct command is:
@@ -141,7 +145,7 @@ Under a reply that quotes text or cites a saved source number, a short line repo
 py -3 -m unittest discover -s tests -v
 ```
 
-Optional, for developers: `py -3 tests\browser_check.py` drives the real page in headless Chromium with a fake model and a temporary data folder (it needs Playwright, which the app itself does not). ``py -3 tests\baseline_run.py results.json`` runs the twelve TESTv1 tasks with the real local model (close Jason Local AI first; it uses fictional text and a temporary data folder).
+Optional, for developers: `py -3 tests\browser_check.py` drives the real page in headless Chromium with a fake model and a temporary data folder (it needs Playwright, which the app itself does not). ``py -3 tests\baseline_run.py results.json`` runs the twelve TESTv1 tasks with the real local model (close Jason Local AI first; it uses fictional text and a temporary data folder). ``py -3 tests\key_check.py`` starts the real model with a fresh key and checks that an unrelated web page is refused before anything is generated, and that the key appears in nothing the page, the log or the command line shows (close Jason Local AI first; needs Playwright).
 
 The tests use a fake local model endpoint; **they do not benchmark the RTX 4070 or verify actual offline privacy on Windows**. Those require a separate, observed laptop run.
 

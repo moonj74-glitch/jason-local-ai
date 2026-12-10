@@ -2,6 +2,10 @@
 setlocal
 echo Jason Local AI - start a downloaded llama.cpp model
 echo.
+echo WARNING: this older route starts the model WITHOUT the app's key. While it runs,
+echo any web page open on this computer can use the model. For everyday use, close
+echo this window and double-click Start Jason Local AI.cmd instead.
+echo.
 echo Paste each full Windows file path and press Enter.
 echo Do not use a model or program stored in a cloud-synced folder.
 echo.

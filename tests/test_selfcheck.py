@@ -14,7 +14,7 @@ from unittest import mock
 from local_ai import launcher, selfcheck
 from local_ai.models import SETTINGS_FILE, ModelCatalog
 from test_context_budget import FakeLlamaCpp
-from test_launcher_integration import FakeProcess
+from test_launcher_integration import FakeLlama, FakeProcess
 from test_model_picker import OTHER, QWEN, write_gguf
 
 
@@ -64,9 +64,10 @@ class SelfCheckTests(unittest.TestCase):
         for name in ("LAI_SERVER_EXE", "LAI_MODEL_FILE"):
             os.environ.pop(name, None)
 
-    def popen(self, command, cwd=None, stdout=None, stderr=None):
+    def popen(self, command, cwd=None, stdout=None, stderr=None, env=None):
         stdout.write(b"build: 9999 (fake) with CUDA\nload_tensors: offloaded 33/33 layers to GPU\nsynthetic last log line\n")
-        process = FakeProcess(command, self.behaviour, cwd)
+        process = FakeProcess(command, self.behaviour, cwd, env)
+        FakeLlamaCpp.key = FakeLlama.key     # the self-check's fake model server is FakeLlamaCpp
         self.processes.append(process)
         return process
 
@@ -96,7 +97,12 @@ class SelfCheckTests(unittest.TestCase):
                      "Reply appears while it is written (streaming)", "Stop button ends a reply",
                      "Long document conversation fits the working memory", "Stop the model cleanly"):
             self.assertEqual(self.status(text, name), "PASS", name)
-        self.assertIn("15 passed, 0 failed, 0 skipped", text)
+        self.assertIn("16 passed, 0 failed, 0 skipped", text)
+        self.assertEqual(self.status(text, "Model refuses requests without the app's key"), "PASS")
+        key = self.processes[0].env["LLAMA_API_KEY"]
+        self.assertGreaterEqual(len(key), 40)
+        self.assertNotIn(key, text, "the key must never reach the report")
+        self.assertNotIn(key, " ".join(self.processes[0].command), "the key must not be on the command line")
         self.assertIn("77 tests in 12.345 s", text)
         self.assertIn("--device CUDA0 --gpu-layers 99 --reasoning off", text)
         self.assertIn("earlier messages left out: [0, 0, 8]", text)
@@ -121,13 +127,14 @@ class SelfCheckTests(unittest.TestCase):
         self.assertEqual(FakeProcess.live, 0)
         self.assert_real_data_untouched()
 
-    def test_an_already_running_model_is_checked_without_starting_or_stopping_it(self):
+    def test_an_already_running_model_is_left_alone(self):
+        # It answers only the app that started it (its own key), so the check neither starts nor messages it.
         self.port_busy = True
         code, text = self.check()
         self.assertEqual(code, 0, text)
         self.assertEqual(self.status(text, "Start the model"), "SKIPPED")
-        self.assertEqual(self.status(text, "Model reports its name"), "PASS")
-        self.assertEqual(self.status(text, "Message through the app"), "PASS")
+        self.assertNotIn("Model reports its name", text)
+        self.assertNotIn("Message through the app", text)
         self.assertNotIn("Stop the model cleanly", text)
         self.assertEqual(self.processes, [])
 

@@ -43,13 +43,14 @@ class FakeLlamaCpp(BaseHTTPRequestHandler):
     chats = []
     tokenize_calls = 0
     rejected = 0
+    key = ""                  # like llama.cpp's --api-key: every route but /health then needs "Bearer <key>"
 
     @classmethod
     def reset(cls, **settings):
         cls.n_ctx, cls.tokenize_ratio, cls.has_props, cls.loading, cls.finish_reason = 4096, 1.0, True, False, "stop"
         cls.model_id, cls.reply_text = "Fake-Q4_K_M.gguf", "A synthetic reply."
         cls.chunk_delay, cls.first_delay, cls.die_after, cls.redirect_chat, cls.aborted = 0.0, 0.0, None, "", False
-        cls.chats, cls.tokenize_calls, cls.rejected = [], 0, 0
+        cls.chats, cls.tokenize_calls, cls.rejected, cls.key = [], 0, 0, ""
         for name, value in settings.items():
             setattr(cls, name, value)
 
@@ -64,8 +65,17 @@ class FakeLlamaCpp(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def locked(self) -> bool:
+        key = FakeLlamaCpp.key
+        if key and self.path != "/health" and self.headers.get("Authorization") != f"Bearer {key}":
+            self.send(401, {"error": {"code": 401, "message": "Invalid API Key", "type": "authentication_error"}})
+            return True
+        return False
+
     def do_GET(self):
         cls = FakeLlamaCpp
+        if self.locked():
+            return
         if self.path == "/props" and cls.has_props:
             self.send(200, {"default_generation_settings": {"n_ctx": cls.n_ctx}, "total_slots": 1})
         elif self.path == "/props":
@@ -78,6 +88,8 @@ class FakeLlamaCpp(BaseHTTPRequestHandler):
     def do_POST(self):
         cls = FakeLlamaCpp
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.locked():
+            return
         if self.path == "/tokenize":
             cls.tokenize_calls += 1
             self.send(200, {"tokens": [0] * int(len(body["content"].split()) * cls.tokenize_ratio)})
