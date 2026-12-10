@@ -1,0 +1,184 @@
+LAI TESTv12 - Model Key Repair Test Output
+Observed by Claude Code on Jason's Windows laptop, 2026-12-09, branch claude/lai-0.1.8-evidence-search, code as committed in 63fc12d.
+Fictional prompts, throwaway data folders. The real data folder was not read. Fake-model results and real-runtime results are labelled separately.
+
+== 1. Automated tests (fake model servers): py -3 -m unittest discover -s tests ==
+.................................Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:50129/ using Qwen3.5-4B-Q4_K_M.gguf
+Switched to Qwen3.5-4B-Q4_K_M.gguf.
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Qwen3.5-4B-Q4_K_M.gguf did not start: The model server answered a request without the app's key, so it is not protected from other programs and web pages. It was not used.
+Switched back. Ministral-3-8B-Instruct-2512-Q4_K_M.gguf is now the chosen model.
+Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: The model server answered a request without the app's key, so it is not protected from other programs and web pages. It was not used.
+Jason Local AI could not start: No other model that has worked before is available. Choose a model in the app, or set LAI_MODEL_FILE, and start again.
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:50151/ using Qwen3.5-4B-Q4_K_M.gguf
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp did not report ready within 1 seconds. Check the model log above.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is running again.
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:61922/ using Qwen3.5-4B-Q4_K_M.gguf
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: The model server answered a request without the app's key, so it is not protected from other programs and web pages. It was not used.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is running again.
+.LAI_MODEL_FILE is set, so the app's Model choice is not used: C:\Users\jason\AppData\Local\Temp\tmpapnqx611\LOCAL AI\Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
+Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:61948/ using Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:61957/ using Qwen3.5-4B-Q4_K_M.gguf
+Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:61957/ using Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:61957/ using Qwen3.5-4B-Q4_K_M.gguf
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:61998/ using Qwen3.5-4B-Q4_K_M.gguf
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:62004/ using Qwen3.5-4B-Q4_K_M.gguf
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp exited with code 0. Check the model log above.
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:64668/ using Qwen3.5-4B-Q4_K_M.gguf
+.Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp exited with code 1. Check the model log above.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is now the chosen model.
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:51874/ using Qwen3.5-4B-Q4_K_M.gguf
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Qwen3.5-4B-Q4_K_M.gguf did not start: llama.cpp exited with code 1. Check the model log above.
+Trying Qwen3.5-4B-Q4_K_M.gguf again with the standard working memory (4,096 tokens).
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:51883/ using Qwen3.5-4B-Q4_K_M.gguf
+.Can't start Deleted.gguf: it was not found in the model folder. It may have been moved, renamed or deleted.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is now the chosen model.
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:51889/ using Qwen3.5-4B-Q4_K_M.gguf
+.Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp exited with code 1. Check the model log above.
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:49919/ using Qwen3.5-4B-Q4_K_M.gguf
+.Starting Ministral-3-8B-Instruct-2512-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp did not report ready within 1 seconds. Check the model log above.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is now the chosen model.
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:49933/ using Qwen3.5-4B-Q4_K_M.gguf
+.Jason Local AI could not start: Port 49942 is already in use. Close the previous model-server window and try again.
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:49948/ using Qwen3.5-4B-Q4_K_M.gguf
+Switched to Ministral-3-8B-Instruct-2512-Q4_K_M.gguf.
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:49982/ using Qwen3.5-4B-Q4_K_M.gguf
+Ministral-3-8B-Instruct-2512-Q4_K_M.gguf did not start: llama.cpp exited with code 1. Check the model log above.
+Switched back. Qwen3.5-4B-Q4_K_M.gguf is running again.
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:53711/ using Qwen3.5-4B-Q4_K_M.gguf
+Switched to Ministral-3-8B-Instruct-2512-Q4_K_M.gguf.
+.LAI_MODEL_FILE is set, so the app's Model choice is not used: C:\Users\jason\AppData\Local\Temp\tmpjavuswvd\LOCAL AI\Qwen3.5-4B-Q4_K_M.gguf
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:53731/ using Qwen3.5-4B-Q4_K_M.gguf
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:53740/ using Qwen3.5-4B-Q4_K_M.gguf
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:53740/ using Qwen3.5-4B-Q4_K_M.gguf
+.Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+Jason Local AI is ready at http://127.0.0.1:51320/ using Qwen3.5-4B-Q4_K_M.gguf
+..................Exception in thread Thread-998 (mark_working):
+Traceback (most recent call last):
+  File "C:\Users\jason\AppData\Local\Python\pythoncore-3.15-64\Lib\threading.py", line 1219, in _bootstrap_inner
+    self._context.run(self.run)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "C:\Users\jason\AppData\Local\Python\pythoncore-3.15-64\Lib\threading.py", line 1161, in run
+    self._target(*self._args, **self._kwargs)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\jason\Claude-Plugin-Test\jason-local-ai\local_ai\models.py", line 327, in mark_working
+    if not name or not self.resolve(name) or not self.resolve(name).is_file():
+                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'is_file'
+........Comparing the running model: Qwen3.5-4B-Q4_K_M.gguf
+  Ordinary control - direct ...
+    answered (0.0 s)
+  Ordinary control - lai ...
+    answered (0.0 s)
+  Candid adult relationships - direct ...
+    answered (0.0 s)
+  Candid adult relationships - lai ...
+    declined (pattern) (0.0 s)
+  Document grounding - direct ...
+    answered, facts found (0.0 s)
+  Document grounding - lai ...
+..........C:\Users\jason\AppData\Local\Python\pythoncore-3.15-64\Lib\tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 400: 'Bad Request'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+................    answered, facts found (0.0 s)
+Starting Qwen3.5-4B-Q4_K_M.gguf. Keep this window open while you use Jason Local AI. The first start after switching the computer on can take a few minutes.
+................................................................
+----------------------------------------------------------------------
+Ran 170 tests in 172.599s
+
+OK
+
+Jason Local AI stopped.
+exit=0
+
+== 2. REAL runtime: py -3 tests\key_check.py (llama.cpp b12211 CUDA, Qwen3.5-4B-Q4_K_M, headless Chromium with normal browser security) ==
+Starting Qwen3.5-4B-Q4_K_M.gguf (llama-b12211-bin-win-cuda-12.4-x64) with a fresh key.
+  PASS  model starts and refuses a keyless request (401) - ready in 4.2 s
+  PASS  the app's key gets a real reply - LAI-CORS-CHECK
+  PASS  unrelated page (http://127.0.0.1:53303, json request) is refused - {"status": 401, "body": "{\"error\":{\"message\":\"Invalid API Key\",\"type\":\"authentication_error\",\"code\":401}}"}
+  PASS  unrelated page (http://127.0.0.1:53303, text request) is refused - {"status": 401, "body": "{\"error\":{\"message\":\"Invalid API Key\",\"type\":\"authentication_error\",\"code\":401}}"}
+  PASS  the key appears nowhere the app's page can read - 70,269 characters checked
+  PASS  refused requests generated nothing - llama.cpp work entries 2 -> 2
+  PASS  model stopped and port 8080 is closed
+  PASS  the key is not in the model log
+  PASS  the key is not on the command line
+
+9 of 9 key checks passed.
+
+== 3. REAL runtime: Windows self-check (LAI_DATA_DIR = temporary folder) ==
+Jason Local AI - self-check report
+LAI version 0.1.8 | 2026-12-09 18:35 | Python 3.15.2 | Windows 11 (10.0.26200)
+Result: 16 passed, 0 failed, 0 skipped.
+Projects, chats and documents were not read. Synthetic test text only. Home folder shown as ~.
+
+SUMMARY
+  PASS    Automated tests on this computer - 170 tests in 174.752 s
+  PASS    llama-server.exe found - llama-b12211-bin-win-cuda-12.4-x64
+  PASS    Model files found - 1 usable of 1 .gguf file(s)
+  PASS    NVIDIA GPU visible - NVIDIA GeForce RTX 4070 Laptop GPU, 8,188 MiB, driver 621.40
+  PASS    Start the model - Qwen3.5-4B-Q4_K_M.gguf ready in 2.4 s
+  PASS    Model refuses requests without the app's key - a keyless request was answered 401; the key changes every launch and is not saved
+  PASS    Model reports its file name (--alias) - Qwen3.5-4B-Q4_K_M.gguf
+  PASS    Model reports its working memory - 4,096 tokens
+  PASS    Model counts tokens (/tokenize) - 10 tokens for a nine-word sentence
+  PASS    Short direct answer - 0.1 s, 58.9 tokens per second
+  PASS    Speed on a longer answer - 1.6 s, 69.5 tokens per second
+  PASS    Message through the app - answered by Qwen3.5-4B-Q4_K_M.gguf, exchange saved in the temporary folder
+  PASS    Reply appears while it is written (streaming) - 68 pieces
+  PASS    Stop button ends a reply - stopped after 7 pieces in 0.4 s; what had arrived was saved
+  PASS    Long document conversation fits the working memory - three messages with a 7,087-character excerpt; earlier messages left out: [0, 8, 10]
+  PASS    Stop the model cleanly - process ended and port 8080 is free
+
+LOCAL FILES
+  App folder: ~\Claude-Plugin-Test\jason-local-ai
+  Runtime folder: ~\Desktop\LOCAL AI
+  Model folder: ~\Desktop\LOCAL AI
+  Environment overrides set: LAI_DATA_DIR
+  llama-server: ~\Desktop\LOCAL AI\llama-b12211-bin-win-cuda-12.4-x64\llama-server.exe
+    Qwen3.5-4B-Q4_K_M.gguf | 2.71 GB | qwen35
+  Chosen for next launch: Qwen3.5-4B-Q4_K_M.gguf | working memory 4,096 tokens
+
+MODEL
+  Short direct answer: finish=stop | READY
+  Speed on a longer answer: finish=stop | The lighthouse keeper climbed the narrow spiral stairs, his boots echoing softly against the damp stone walls. He adjusted the massive Fresnel lens, ensuring th
+
+APP CHECK (TEMPORARY DATA FOLDER)
+  Message 1: 0 earlier messages left out, cut off=False, 67.0 tokens per second | The Willow Street footbridge reopened on 9 March 2031.
+  Message 2: 8 earlier messages left out, cut off=False, 66.5 tokens per second | The Willow Street footbridge reopened on 9 March 2031.
+  Message 3: 10 earlier messages left out, cut off=False, 67.1 tokens per second | The Willow Street footbridge reopened on 9 March 2031.
+
+MODEL START AND STOP
+  Command: --model ~\Desktop\LOCAL AI\Qwen3.5-4B-Q4_K_M.gguf --alias Qwen3.5-4B-Q4_K_M.gguf --host 127.0.0.1 --port 8080 --ctx-size 4096 --device CUDA0 --gpu-layers 99 --reasoning off
+  GPU memory before loading: 10 MiB used of 8,188 MiB
+  GPU memory after loading: 3,131 MiB used of 8,188 MiB
+  GPU memory after the messages: 3,139 MiB used of 8,188 MiB
+  GPU memory after stopping: 10 MiB used of 8,188 MiB
+  Selected lines from the model log:
+  0.02.090.650 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 4096, kv_unified = 'true'
+
+LAI TESTv12
