@@ -96,6 +96,29 @@ class RestoreHarness(Harness):
     def safety(self):
         return [backup_dir(self.store) / b["name"] for b in self.get("/api/backups")["backups"] if "before restore" in b["name"]]
 
+    def late(self, error=None, keep_failing=False):
+        """Store.setup fails once (or always) on the live database, which only happens after the replacement."""
+        real, seen = Store.setup, []
+
+        def setup(store):
+            if store.path == self.store.path and (keep_failing or not seen):
+                seen.append(self.codes())
+                raise error or sqlite3.OperationalError("late fault")
+            real(store)
+        self.seen = seen
+        return mock.patch.object(Store, "setup", setup)
+
+    def broken_rollback(self, how="raise"):
+        real = storage._copy_database
+
+        def copy(source, target):
+            if Path(target) == self.store.path and "before restore" in str(source):
+                if how == "raise":
+                    raise OSError("the copy can't be read")
+                return real(self.backup, target)       # says it worked, but it is the wrong data
+            real(source, target)
+        return mock.patch.object(storage, "_copy_database", copy)
+
 
 def without_column(db_path, table, column):
     db = sqlite3.connect(db_path)
@@ -238,29 +261,6 @@ class EarlierReleasesStillRestore(RestoreHarness, unittest.TestCase):
 
 class FailsAfterTheReplacement(RestoreHarness, unittest.TestCase):
     """The live file is really replaced, then something goes wrong."""
-
-    def late(self, error=None, keep_failing=False):
-        """Store.setup fails once (or always) on the live database, which only happens after the replacement."""
-        real, seen = Store.setup, []
-
-        def setup(store):
-            if store.path == self.store.path and (keep_failing or not seen):
-                seen.append(self.codes())
-                raise error or sqlite3.OperationalError("late fault")
-            real(store)
-        self.seen = seen
-        return mock.patch.object(Store, "setup", setup)
-
-    def broken_rollback(self, how="raise"):
-        real = storage._copy_database
-
-        def copy(source, target):
-            if Path(target) == self.store.path and "before restore" in str(source):
-                if how == "raise":
-                    raise OSError("the copy can't be read")
-                return real(self.backup, target)       # says it worked, but it is the wrong data
-            real(source, target)
-        return mock.patch.object(storage, "_copy_database", copy)
 
     def test_the_earlier_data_is_put_back_and_checked(self):
         for error in (sqlite3.OperationalError("late fault"), OSError("late fault"), RuntimeError("late fault")):

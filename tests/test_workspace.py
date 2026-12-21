@@ -30,11 +30,13 @@ SECRET = "Zephyrine lighthouse ledger"
 
 
 class Harness:
+    data_folder = "data"
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        self.data = self.root / "data"
+        self.data = self.root / self.data_folder
         FakeLlamaCpp.reset()
         self.llama = ThreadingHTTPServer(("127.0.0.1", 0), FakeLlamaCpp)
         threading.Thread(target=self.llama.serve_forever, daemon=True).start()

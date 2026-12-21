@@ -2,17 +2,19 @@
 
 Not part of the unittest run (it needs Playwright, which the app itself does not). Run from the source folder:
     py -3 tests\\browser_check.py [folder for the screenshot]
-Needs `pip install playwright` and a Chromium for it; set PLAYWRIGHT_BROWSERS_PATH if the browsers live elsewhere.
-Exits 1 if any check fails. Never touches the real data folder.
+Needs `pip install playwright` and a browser: Playwright's own Chromium, or else the Chrome or Edge already installed.
+Exits 1 if any check fails and 2 if it could not run. Never touches the real data folder.
 """
 
 import json
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+import re
 import sys
 import tempfile
 import threading
 import time
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
@@ -43,8 +45,61 @@ def wait_until(condition, seconds=30.0) -> float:
     return time.monotonic() - started
 
 
+class NoBrowser(Exception):
+    """Nothing was checked: there is no Playwright or no browser here."""
+
+
+def open_playwright():
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise NoBrowser("Playwright is not installed for this Python") from exc
+    return sync_playwright()
+
+
+def launch(pw):
+    """Playwright's own Chromium, or the Chrome or Edge that is already on this computer. Installs nothing."""
+    tried = []
+    for channel in (None, "chrome", "msedge"):
+        try:
+            browser = pw.chromium.launch(channel=channel)
+        except Exception as exc:
+            tried.append(f"{channel or 'chromium'}: {str(exc).splitlines()[0]}")
+        else:
+            print(f"Browser: {channel or 'Playwright Chromium'} {browser.version}", flush=True)
+            return browser
+    raise NoBrowser("no browser could be started. " + " | ".join(tried))
+
+
+class ConsoleErrors:
+    """Every console error and uncaught page error, with the address it came from."""
+
+    def __init__(self, page):
+        self.seen: list[tuple[str, str]] = []
+        page.on("console", lambda m: self.seen.append((m.text, m.location.get("url", ""))) if m.type == "error" else None)
+        page.on("pageerror", lambda e: self.seen.append((f"uncaught: {e}", "")))
+
+    def problems(self, origins: list[str], expected: list[tuple[int, str]]) -> list[str]:
+        return console_problems(self.seen, origins, expected)
+
+
+def console_problems(seen, origins, expected) -> list[str]:
+    """What is wrong with the errors seen. `expected` lists the failures a check causes on purpose, as (status, path),
+    and each must appear exactly once. The only other one allowed is the tab icon: full Chrome and Edge ask every site
+    for /favicon.ico by themselves, and the app has none, so its 404 there is correct."""
+    left, wrong = list(expected), []
+    for text, url in seen:
+        status = re.fullmatch(r"Failed to load resource: the server responded with a status of (\d+) \(.*\)", text)
+        parts = urlsplit(url)
+        failure = (int(status[1]), parts.path) if status and f"{parts.scheme}://{parts.netloc}" in origins else None
+        if failure in left:
+            left.remove(failure)
+        elif failure != (404, "/favicon.ico") or parts.query:
+            wrong.append(f"{text} {url}".strip())
+    return wrong + [f"expected but not seen: {status} {path}" for status, path in left]
+
+
 def main() -> int:
-    from playwright.sync_api import sync_playwright
 
     shots = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.gettempdir())
     results: dict[str, str] = {}
@@ -64,14 +119,12 @@ def main() -> int:
         app = make_server(store, LocalModel(f"http://127.0.0.1:{llama.server_port}", timeout=5), 0,
                           ModelCatalog(data / SETTINGS_FILE, data / "models"))
         threading.Thread(target=app.serve_forever, daemon=True).start()
-        errors: list[str] = []
         try:
-            with sync_playwright() as pw:
-                browser = pw.chromium.launch()
+            with open_playwright() as pw:
+                browser = launch(pw)
                 context = browser.new_context(viewport={"width": 1280, "height": 900})
                 page = context.new_page()
-                page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-                page.on("pageerror", lambda e: errors.append(str(e)))
+                errors = ConsoleErrors(page)
                 outside: list[str] = []
                 page.on("request", lambda r: None if r.url.startswith("http://127.0.0.1:") else outside.append(r.url))
                 messages = page.locator("#messages")
@@ -175,12 +228,16 @@ def main() -> int:
         finally:
             app.shutdown()
             app.server_close()
-        unexpected = [e for e in errors if "503" not in e]   # the stopped-model message is a deliberate 503
-        check("no unexpected browser console errors", not unexpected, json.dumps(unexpected))
+        problems = errors.problems([f"http://127.0.0.1:{app.server_port}"], [(503, "/api/chat/stream")])    # the stopped model
+        check("no unexpected browser console errors", not problems, json.dumps(problems))
     failed = [name for name, result in results.items() if result != "PASS"]
     print(f"\n{len(results) - len(failed)} of {len(results)} browser checks passed. Screenshot: {shots / 'LAI browser check.png'}")
     return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except NoBrowser as exc:
+        print(f"NOT RUN: {exc}")
+        raise SystemExit(2)
