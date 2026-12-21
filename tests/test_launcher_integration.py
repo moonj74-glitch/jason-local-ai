@@ -193,6 +193,7 @@ class LauncherIntegrationTests(unittest.TestCase):
         for name in ("LAI_SERVER_EXE", "LAI_MODEL_FILE"):
             os.environ.pop(name, None)
         FakeLlama.alias, FakeLlama.redirect_health, FakeLlama.completion = "", False, None
+        FakeLlama.key = ""     # a key left by an earlier test must not lock this one
         FakeProcess.live = FakeProcess.max_live = 0
         self.llama = ThreadingHTTPServer(("127.0.0.1", 0), FakeLlama)
         threading.Thread(target=self.llama.serve_forever, daemon=True).start()
@@ -611,6 +612,7 @@ class DisposableDataTests(unittest.TestCase):
         self.models = self.root / "models"
         write_gguf(self.models / QWEN, "qwen35", "Qwen3.5 4B")
         FakeLlama.alias, FakeLlama.redirect_health, FakeLlama.completion = QWEN, False, None
+        FakeLlama.key = ""     # a key left by an earlier test must not lock this one
         self.llama = ThreadingHTTPServer(("127.0.0.1", 0), FakeLlama)
         threading.Thread(target=self.llama.serve_forever, daemon=True).start()
         self.addCleanup(self.llama.server_close)
