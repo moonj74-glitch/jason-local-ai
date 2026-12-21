@@ -20,7 +20,7 @@ from .documents import MAX_FILE_BYTES, MAX_SOURCE_REQUEST_BYTES, read_source
 from .handoff import build_packet
 from .model import HISTORY_MESSAGES, LocalModel, ModelUnavailable, StreamControl, build_context
 from .models import SETTINGS_FILE, ModelCatalog, default_runtime_dir
-from .storage import Store
+from .storage import RestoreFailed, Store
 
 
 WEB_DIR = Path(__file__).with_name("web")
@@ -41,6 +41,8 @@ def default_data_dir() -> Path:
 
 
 REQUEST_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+DATA_CHANGES = frozenset({"/api/projects", "/api/instructions", "/api/ledger", "/api/ledger/update", "/api/sources",
+                          "/api/conversations"})
 BACKUP_NAME = re.compile(r"^LAI BACKUP \d{4}-\d{2}-\d{2} \d{6}(?:-\d{1,3})?(?: before restore)?\.sqlite3$")
 
 
@@ -76,8 +78,12 @@ def list_backups(store: Store) -> list[dict]:
     for path in folder.iterdir():
         if not path.is_file() or not BACKUP_NAME.fullmatch(path.name):
             continue
-        entry = {"name": path.name, "bytes": path.stat().st_size, "_order": (path.stat().st_mtime_ns, path.name),
-                 "saved_at": datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")}
+        try:
+            seen = path.stat()
+        except OSError:
+            continue        # removed or locked a moment ago: the rest of the list still counts
+        entry = {"name": path.name, "bytes": seen.st_size, "_order": (seen.st_mtime_ns, path.name),
+                 "saved_at": datetime.fromtimestamp(seen.st_mtime).strftime("%Y-%m-%d %H:%M")}
         try:
             entry.update(Store.inspect_backup(path), problem="")
         except ValueError as exc:
@@ -103,7 +109,7 @@ def model_status(catalog: ModelCatalog, model: LocalModel, runner=None) -> dict:
 
 
 class _Generating:
-    """Counts replies in progress, so a model is never switched, or a backup restored, in the middle of one."""
+    """Counts replies (or changes) in progress, so a model is never switched, or a backup restored, in the middle of one."""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -113,7 +119,7 @@ class _Generating:
     def __enter__(self):
         with self._lock:
             if self.paused:
-                raise ValueError("A backup is being restored. Send your message again in a moment.")
+                raise ValueError("A backup is being restored. Try again in a moment.")
             self.count += 1
 
     def __exit__(self, *_exc):
@@ -140,6 +146,7 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
     # The model choice is kept in a small JSON file beside the SQLite database, never inside it.
     catalog = catalog or ModelCatalog(store.path.parent / SETTINGS_FILE, default_runtime_dir())
     generating = _Generating()
+    changing = _Generating()         # the same for the other changes to the data, so a restore can't lose one
     backup_lock = threading.Lock()   # one backup or restore at a time
     active: dict[str, StreamControl] = {}
     active_lock = threading.Lock()
@@ -191,7 +198,8 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                 self.send_bytes(200, (WEB_DIR / filename).read_bytes(), content_type)
             elif route == "/api/bootstrap":
                 self.send_json(200, {"version": __version__, "csrf_token": token, "local_model": model.base,
-                                     "projects": store.projects(), "source_max_bytes": MAX_FILE_BYTES})
+                                     "projects": store.projects(), "source_max_bytes": MAX_FILE_BYTES,
+                                     "recovery": store.unfinished_restore()})
             elif route == "/api/export":
                 payload = json.dumps(store.export(), ensure_ascii=False, indent=2).encode("utf-8")
                 self.send_response(200)
@@ -238,7 +246,8 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                     self.send_json(404, {"error": "Nothing has been sent to the model in this chat since "
                                                   "Jason Local AI was started."})
             elif route == "/api/backups":
-                self.send_json(200, {"folder": str(backup_dir(store)), "backups": list_backups(store)})
+                self.send_json(200, {"folder": str(backup_dir(store)), "backups": list_backups(store),
+                                     "recovery": store.unfinished_restore()})
             elif route == "/api/backups/download":
                 name = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
                 path = backup_dir(store) / name
@@ -253,6 +262,47 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                 self.wfile.write(payload)
             else:
                 self.send_json(404, {"error": "Not found."})
+
+        def _change_data(self, route: str, code, payload: dict) -> dict:
+            if route == "/api/projects":
+                return store.create_project(payload.get("code", ""), payload.get("title", ""))
+            if route == "/api/instructions":
+                return store.update_instructions(code, payload.get("instructions", ""))
+            if route == "/api/ledger":
+                return store.add_entry(code, payload.get("status", ""), payload.get("body", ""), payload.get("source", ""))
+            if route == "/api/ledger/update":
+                return store.update_entry(code, payload.get("id"), payload.get("status", ""),
+                                          payload.get("body", ""), payload.get("reference", ""))
+            if route == "/api/conversations":
+                return store.create_conversation(code)
+            if not isinstance(code, str) or not store.project(code):
+                raise ValueError("Unknown project.")
+            name = payload.get("name", "")
+            return store.add_source(code, name, read_source(name, payload.get("file_base64", "")))
+
+        def _restore(self, name) -> dict:
+            path = backup_dir(store) / name if isinstance(name, str) else None
+            if not isinstance(name, str) or not BACKUP_NAME.fullmatch(name) or not path.is_file():
+                raise ValueError("Choose a backup from the list.")
+            with backup_lock, generating.paused_for("Wait for the current reply to finish, or press Stop, before restoring."), \
+                    changing.paused_for("Another change is being saved. Try again in a moment."):
+                try:
+                    Store.inspect_backup(path)
+                    safety = new_backup_name(store, " before restore")
+                    store.backup_to(backup_dir(store) / safety)     # so a restore can itself be undone
+                except (OSError, sqlite3.Error, ValueError) as exc:
+                    raise RestoreFailed(f"That backup could not be restored, so nothing was changed. ({exc})", "refused") from exc
+                try:
+                    store.restore_from(path, rollback=backup_dir(store) / safety)
+                except RestoreFailed as exc:
+                    if exc.outcome == "recovery_required":
+                        with last_sent_lock:
+                            last_sent.clear()       # these chats may be gone
+                    raise
+                with last_sent_lock:
+                    last_sent.clear()
+            return {"restored": name, "safety_backup": safety, "backups": list_backups(store),
+                    "recovery": store.unfinished_restore()}
 
         def _chat_request(self, payload: dict, check_switch: bool = True) -> dict:
             """Validates a chat or regenerate request and builds what will be sent to the model."""
@@ -327,7 +377,6 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
 
         def _stream_chat(self, payload: dict) -> None:
             """Reply as lines of JSON: {"type": "delta"} pieces, then one "done" or "error"."""
-            job = self._chat_request(payload)
             request_id = payload.get("request_id", "")
             if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
                 raise ValueError("A request id of 8–64 letters, digits or hyphens is required.")
@@ -358,11 +407,13 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
 
             try:
                 try:
-                    with generating:
+                    with generating:        # until the reply is saved, so a restore can't come in between
+                        job = self._chat_request(payload)
                         reply = model.reply(job["context"], on_text=lambda piece: emit({"type": "delta", "text": piece}),
                                             control=control)
-                    emit({"type": "done", **self._finish_chat(job, reply)})
-                except (ModelUnavailable, ValueError) as exc:
+                        done = self._finish_chat(job, reply)
+                    emit({"type": "done", **done})
+                except (ModelUnavailable, ValueError, sqlite3.Error) as exc:
                     if not started:
                         raise   # nothing was sent yet: answer with an ordinary JSON error and status
                     emit({"type": "error", "error": str(exc)})
@@ -390,31 +441,16 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                 if not isinstance(payload, dict):
                     raise ValueError("JSON object required.")
                 code = payload.get("project_code", "")
-                if route == "/api/projects":
-                    result = store.create_project(payload.get("code", ""), payload.get("title", ""))
-                elif route == "/api/instructions":
-                    result = store.update_instructions(code, payload.get("instructions", ""))
-                elif route == "/api/ledger":
-                    result = store.add_entry(code, payload.get("status", ""), payload.get("body", ""), payload.get("source", ""))
-                elif route == "/api/sources":
-                    if not isinstance(code, str) or not store.project(code):
-                        raise ValueError("Unknown project.")
-                    name = payload.get("name", "")
-                    text = read_source(name, payload.get("file_base64", ""))
-                    result = store.add_source(code, name, text)
+                if route in DATA_CHANGES:
+                    with changing:
+                        result = self._change_data(route, code, payload)
                 elif route == "/api/chat":
-                    job = self._chat_request(payload)
                     with generating:
-                        reply = model.reply(job["context"])
-                    result = self._finish_chat(job, reply)
+                        job = self._chat_request(payload)
+                        result = self._finish_chat(job, model.reply(job["context"]))
                 elif route == "/api/context/preview":
                     job = self._chat_request(payload, check_switch=False)
                     result = model.preview(job["context"])
-                elif route == "/api/conversations":
-                    result = store.create_conversation(code)
-                elif route == "/api/ledger/update":
-                    result = store.update_entry(code, payload.get("id"), payload.get("status", ""),
-                                                payload.get("body", ""), payload.get("reference", ""))
                 elif route == "/api/sources/search":
                     if not isinstance(code, str) or not store.project(code):
                         raise ValueError("Unknown project.")
@@ -427,23 +463,7 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                         store.backup_to(backup_dir(store) / name)
                     result = {"created": name, "folder": str(backup_dir(store)), "backups": list_backups(store)}
                 elif route == "/api/backups/restore":
-                    name = payload.get("name", "")
-                    path = backup_dir(store) / name if isinstance(name, str) else None
-                    if not isinstance(name, str) or not BACKUP_NAME.fullmatch(name) or not path.is_file():
-                        raise ValueError("Choose a backup from the list.")
-                    with backup_lock, generating.paused_for(
-                            "Wait for the current reply to finish, or press Stop, before restoring."):
-                        Store.inspect_backup(path)
-                        safety = new_backup_name(store, " before restore")
-                        store.backup_to(backup_dir(store) / safety)     # so a restore can itself be undone
-                        try:
-                            store.restore_from(path, rollback=backup_dir(store) / safety)
-                        except (OSError, sqlite3.Error, ValueError) as exc:
-                            raise ValueError("That backup could not be restored, so nothing was changed. "
-                                             f"({exc})") from exc
-                    with last_sent_lock:
-                        last_sent.clear()
-                    result = {"restored": name, "safety_backup": safety, "backups": list_backups(store)}
+                    result = self._restore(payload.get("name", ""))
                 elif route == "/api/chat/stream":
                     self._stream_chat(payload)
                     return
@@ -479,6 +499,11 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                 self.send_json(200, result)
             except ModelUnavailable as exc:
                 self.send_json(503, {"error": str(exc)})
+            except RestoreFailed as exc:
+                self.send_json(500 if exc.outcome == "recovery_required" else 400,
+                               {"error": str(exc), "restore": {"outcome": exc.outcome, "copies": exc.copies}})
+            except sqlite3.Error as exc:
+                self.send_json(500, {"error": f"Your data could not be read or saved: {exc}"})
             except OSError as exc:
                 self.send_json(500, {"error": f"Local settings could not be saved: {exc}"})
             except (ValueError, TypeError) as exc:

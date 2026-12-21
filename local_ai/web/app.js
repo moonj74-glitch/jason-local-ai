@@ -16,7 +16,7 @@ async function api(path, body) {
   }
   const response = await fetch(path, options);
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
+  if (!response.ok) throw Object.assign(new Error(result.error || `Request failed (${response.status})`), { restore: result.restore });
   return result;
 }
 
@@ -965,7 +965,12 @@ function backupNote(text, isError = false) {
 
 $("open-backups").addEventListener("click", async () => {
   backupNote("");
-  try { renderBackups(await api("/api/backups")); $("backup-dialog").showModal(); }
+  try {
+    const info = await api("/api/backups");
+    renderBackups(info);
+    if (info.recovery) backupNote(info.recovery.message, true);
+    $("backup-dialog").showModal();
+  }
   catch (error) { note(error.message, true); }
 });
 $("close-backups").addEventListener("click", () => $("backup-dialog").close());
@@ -986,11 +991,31 @@ async function restoreBackup(backup) {
     const result = await api("/api/backups/restore", { name: backup.name });
     renderBackups(result);
     backupNote(`Restored. Your data from before the restore is in ${result.safety_backup.replace(/\.sqlite3$/, "")}.`);
-    state.projects = await api("/api/projects");
-    const keep = state.projects.some((project) => project.code === state.current) ? state.current : "GENERAL";
-    state.current = "";
-    await selectProject(keep);
-  } catch (error) { backupNote(error.message, true); }
+    showRecovery(result.recovery);
+    await reloadProjects();
+  } catch (error) {
+    backupNote(error.message, true);
+    if (!error.restore || error.restore.outcome === "refused") return;
+    // The data may not be what the page shows. Read it again, and keep the message whatever happens.
+    try {
+      const info = await api("/api/backups");
+      renderBackups(info);
+      showRecovery(info.recovery);
+      await reloadProjects();
+    } catch (_ignored) { /* the message above already says what to do */ }
+  }
+}
+
+async function reloadProjects() {
+  state.projects = await api("/api/projects");
+  const keep = state.projects.some((project) => project.code === state.current) ? state.current : "GENERAL";
+  state.current = "";
+  await selectProject(keep);
+}
+
+function showRecovery(recovery) {
+  $("recovery-note").textContent = recovery ? recovery.message : "";
+  $("recovery-note").hidden = !recovery;
 }
 
 function tokensText(tokens) {
@@ -1246,6 +1271,7 @@ $("project-form").addEventListener("submit", async (event) => {
     state.projects = bootstrap.projects;
     state.sourceMaxBytes = bootstrap.source_max_bytes;
     $("model-address").textContent = `Local model server: ${bootstrap.local_model}`;
+    showRecovery(bootstrap.recovery);
     await selectProject("GENERAL");
     await refreshModels();
     if (state.switching) pollSwitch();

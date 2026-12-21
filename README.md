@@ -137,7 +137,15 @@ Under a reply that quotes text or cites a saved source number, a short line repo
 
 ### Backups and restore
 
-**Backups and restore** (left side) makes a complete copy of your projects, chats, memory records, record history and saved sources in a `backups` folder inside your data folder, and lists the backups with their contents. **Restore** replaces all current data with a backup, after first making a backup of the current data, so a restore can itself be undone. The backup is checked and brought up to date on a side copy before your data is touched; if the restore still fails, your data is put back as it was. Backups and restores run one at a time, and no reply can start during a restore. A backup can also be downloaded. To move to another computer, copy a backup file into that computer's `backups` folder and restore it there. The model choice is not part of a backup.
+**Backups and restore** (left side) makes a complete copy of your projects, chats, memory records, record history and saved sources in a `backups` folder inside your data folder, and lists the backups with their contents. **Restore** replaces all current data with a backup, after first making a backup of the current data, so a restore can itself be undone. Before your data is touched, a side copy of the backup is brought up to date, checked for missing or orphaned records, and tried out by saving to it. Then your data is replaced in one step. Backups and restores run one at a time, and no reply or other change can start during a restore.
+
+If a restore doesn't work, the message says which of these happened:
+
+- **Nothing was changed.** The backup was refused before your data was touched.
+- **Your data is the same as before it started.** Something failed later. Your data was put back if needed, and compared.
+- **RECOVERY NEEDED.** Your earlier data could not be put back, so you may be looking at the older backup. The message gives the full path of the copy that holds your data. Don't delete it. Restore it from the list. A notice stays at the top of the page, even after a restart, until a restore works. The same notice appears if the app was closed in the middle of a restore.
+
+A backup can also be downloaded. To move to another computer, copy a backup file into that computer's `backups` folder and restore it there. The model choice is not part of a backup.
 
 ## Run automated tests in the source folder
 
