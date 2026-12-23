@@ -387,6 +387,23 @@ class CitationBatteryTests(unittest.TestCase):
                 result = check_citations(f"Answer: {quote}.", evidence)
                 self.assertEqual(result["quotes"][0]["found"], expected)
 
+    def test_a_quote_must_match_whole_words(self):
+        # A quote found only inside longer words reverses its meaning and must not pass as found.
+        evidence = "Saved source #3: The harbor master said it is unsafe to swim today because of the storm."
+        cases = [
+            ('"safe to swim today because of the storm"', False),       # inside "unsafe"
+            ('"it is unsafe to swim today"', True),
+            ('"aster said it is unsafe"', False),                       # inside "master"
+            ('"the harbor master said ... because of the storm"', True),
+            ('"the harbor master said ... use of the storm"', False),   # inside "because"
+        ]
+        for quote, expected in cases:
+            with self.subTest(quote=quote):
+                result = check_citations(f"Answer: {quote}.", evidence)
+                self.assertEqual(result["quotes"][0]["found"], expected)
+        self.assertEqual(check_citations('It says "safe to swim today because of the storm".', evidence)["status"],
+                         "warning")
+
     def test_source_number_spellings_and_statuses(self):
         evidence = "Source: Notes.md (saved source #3)\nexcerpt text here"
         for answer, expected in [("see source #3", "ok"), ("see Source # 3", "ok"),

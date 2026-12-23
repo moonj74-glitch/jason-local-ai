@@ -39,17 +39,21 @@ def normalize(text: str) -> str:
 
 
 def quote_found(quote: str, evidence_normal: str) -> bool:
-    """True when every part of the quote (split at ellipses) appears in the evidence, in order."""
+    """True when every part of the quote (split at ellipses) appears in the evidence, in order, as whole words.
+
+    Both sides are normalized to single-space-separated words, so padding each with a space keeps a part from
+    matching inside a longer word: "safe to swim" must not count as found in "unsafe to swim"."""
     position = 0
     parts = [normalize(part) for part in _ELLIPSIS.split(quote)]
     parts = [part for part in parts if part]
     if not parts:
         return True
+    padded = f" {evidence_normal} "
     for part in parts:
-        found = evidence_normal.find(part, position)
+        found = padded.find(f" {part} ", position)
         if found < 0:
             return False
-        position = found + len(part)
+        position = found + len(part) + 1      # just past the part; its trailing space can start the next one
     return True
 
 
