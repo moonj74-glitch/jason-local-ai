@@ -538,7 +538,7 @@ class Elem {
 }
 class Fragment extends Elem { constructor(){ super("#fragment"); } }
 const byId = new Map();
-const document = { createElement:(t)=>new Elem(t), createTextNode:(t)=>new TextNode(t), createDocumentFragment:()=>new Fragment(),
+const document = { addEventListener:()=>{}, createElement:(t)=>new Elem(t), createTextNode:(t)=>new TextNode(t), createDocumentFragment:()=>new Fragment(),
   getElementById:(id)=>{ if(!byId.has(id)) byId.set(id,new Elem("div")); return byId.get(id); }, body:new Elem("body") };
 const src = readFileSync(process.argv[2], "utf8");
 const { renderMarkdown } = new Function("document","window","navigator","fetch", src + "\n;return { renderMarkdown };")(
