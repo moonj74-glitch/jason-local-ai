@@ -269,6 +269,16 @@ class StreamingTests(StreamingHarness, unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/chat/stop", {"request_id": "request-0001"}, token="wrong")[0], 403)
         self.assertEqual(FakeLlamaCpp.chats, [])
 
+    def test_a_refusal_is_heard_however_long_the_message_was(self):
+        """Closing on an unread body made Windows drop the connection, and the reason with it."""
+        long = "x" * 3_000_000
+        for _ in range(5):
+            status, error = self.call("POST", "/api/chat", {"project_code": "GENERAL", "prompt": long})
+            self.assertEqual((status, error["error"]), (400, "That is too much text for one request."))
+            status, error = self.call("POST", "/api/chat", {"project_code": "GENERAL", "prompt": long}, token="wrong")
+            self.assertEqual((status, error["error"]), (403, "Untrusted request."))
+        self.assertEqual(FakeLlamaCpp.chats, [])
+
     def test_switching_needs_the_one_click_launcher(self):
         status, info = self.call("GET", "/api/models")
         self.assertEqual((info["can_switch"], info["switch"]), (False, None))

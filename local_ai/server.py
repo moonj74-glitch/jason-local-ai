@@ -186,9 +186,21 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
         def send_json(self, status: int, result: dict | list):
             self.send_bytes(status, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
+        def _refuse(self, status: int, result: dict):
+            """Answer a request whose body was not read. Windows drops the connection, and the answer with it, when a
+            server closes while the body is still arriving, so the body is taken in and thrown away first."""
+            try:
+                left = min(int(self.headers.get("Content-Length", "0")), 4 * MAX_SOURCE_REQUEST_BYTES)
+                self.connection.settimeout(5)
+                while left > 0 and (chunk := self.rfile.read(min(left, 65536))):
+                    left -= len(chunk)
+            except (ValueError, OSError):
+                pass
+            self.send_json(status, result)
+
         def _host_allowed(self) -> bool:
             if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
-                self.send_json(403, {"error": "Only the local interface is permitted."})
+                self._refuse(403, {"error": "Only the local interface is permitted."})
                 return False
             return True
 
@@ -429,17 +441,18 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
                 return
             origin = f"http://127.0.0.1:{self.server.server_port}"
             if self.headers.get("Origin", origin) != origin or self.headers.get("X-LAI-Token") != token:
-                self.send_json(403, {"error": "Untrusted request."})
+                self._refuse(403, {"error": "Untrusted request."})
                 return
             if self.headers.get_content_type() != "application/json":
-                self.send_json(415, {"error": "JSON requests only."})
+                self._refuse(415, {"error": "JSON requests only."})
                 return
             try:
                 route = urlsplit(self.path).path
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= (MAX_SOURCE_REQUEST_BYTES if route == "/api/sources" else MAX_REQUEST_BYTES):
-                    raise ValueError("Choose a nonempty file up to 8 MiB." if route == "/api/sources"
-                                     else "That is too much text for one request.")
+                    self._refuse(400, {"error": "Choose a nonempty file up to 8 MiB." if route == "/api/sources"
+                                       else "That is too much text for one request."})
+                    return
                 payload = json.loads(self.rfile.read(size))
                 if not isinstance(payload, dict):
                     raise ValueError("JSON object required.")
