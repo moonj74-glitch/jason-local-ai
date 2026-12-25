@@ -143,7 +143,7 @@ class _Generating:
                 self.paused = False
 
 
-def make_server(store: Store, model: LocalModel, port: int = 8765,
+def make_server(store: Store, model: LocalModel, port: int = 8766,
                 catalog: ModelCatalog | None = None, runner=None) -> ThreadingHTTPServer:
     token = secrets.token_urlsafe(32)
     # The model choice is kept in a small JSON file beside the SQLite database, never inside it.
@@ -529,7 +529,7 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
 
 
 def main():
-    port = int(os.getenv("LAI_PORT", "8765"))
+    port = int(os.getenv("LAI_PORT", "8766"))
     if not 1 <= port <= 65535:
         raise SystemExit("LAI_PORT must be a valid local port.")
     store = Store(default_data_dir() / "local-ai.sqlite3")

@@ -6,7 +6,7 @@ An early, inspectable Windows-first local AI application for Jason Moon.
 
 ## What it already does
 
-- Local browser interface at `http://127.0.0.1:8765`.
+- Local browser interface at `http://127.0.0.1:8766`.
 - Isolated project conversations and editable instructions.
 - A project ledger with `proposed`, `accepted`, `held`, and `superseded` statuses.
 - Only accepted decisions and holds are included in model instructions; proposed and superseded entries remain visible for inspection.
@@ -33,7 +33,7 @@ Use the following official/identified project pages, and verify the filename bef
 
 ## Start the app on Jason's Windows laptop
 
-For the verified `Desktop\LOCAL AI` folder layout, close any existing LAI app and model-server windows once, then double-click **Start Jason Local AI.cmd** in the extracted app folder. It starts both local services and opens `http://127.0.0.1:8765/` when the model is ready. Leave its single status window open while you use the app. Press Ctrl+C there to stop the session. In the chat box, Enter sends and Shift+Enter inserts a new line.
+For the verified `Desktop\LOCAL AI` folder layout, close any existing LAI app and model-server windows once, then double-click **Start Jason Local AI.cmd** in the extracted app folder. It starts both local services and opens `http://127.0.0.1:8766/` when the model is ready. Leave its single status window open while you use the app. Press Ctrl+C there to stop the session. In the chat box, Enter sends and Shift+Enter inserts a new line.
 
 This launcher uses the RTX 4070 as `CUDA0` and runs Qwen in direct-answer mode. It expects the extracted CUDA build with its runtime DLLs in `Desktop\LOCAL AI\llama-…-bin-win-cuda-…-x64` and `Qwen3.5-4B-Q4_K_M.gguf` alongside that folder. Set `LAI_RUNTIME_DIR` to use another root, or `LAI_SERVER_EXE` and `LAI_MODEL_FILE` for individual paths. The existing launchers below support manual startup and other model backends.
 
@@ -88,7 +88,7 @@ This older two-window route starts the model **without the app's key**: while it
 
    You may also double-click `start-local-ai.cmd` on a Windows machine with the Python launcher available.
 
-4. Open <http://127.0.0.1:8765> in a browser on the same computer.
+4. Open <http://127.0.0.1:8766> in a browser on the same computer.
 
 The app deliberately refuses remote model URLs. If the local model server is down, a message will fail visibly; it will not call a provider.
 

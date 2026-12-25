@@ -1,7 +1,7 @@
 """Start the installed Windows model runtime and the app from one launcher.
 
 Used by "Start Jason Local AI.cmd". Starts the chosen model (the app's Model
-setting), waits for it to report ready, serves the app on 127.0.0.1:8765, opens
+setting), waits for it to report ready, serves the app on 127.0.0.1:8766, opens
 the browser and stops the model when the app stops. If the chosen model is
 missing, unusable or fails to load, it offers the most recent other model that
 worked. While the app runs, it can switch to another installed model without a
@@ -36,7 +36,7 @@ from .storage import Store
 
 HOST = "127.0.0.1"
 MODEL_PORT = 8080
-APP_PORT = 8765
+APP_PORT = 8766  # 8765 is Book Command Center, so both can be open
 # A cold first start on Jason's laptop took over 90 s (about 60 s before loading began); a warm start took 11 s.
 # A crashed llama.cpp is still reported at once, so this only bounds a start that is slow or hung.
 READY_SECONDS = 300
