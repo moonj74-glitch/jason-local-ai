@@ -198,6 +198,22 @@ def main() -> int:
                 check("coming back brings back this project's own text", page.locator("#message").input_value() == "For General."
                       and page.locator("#instructions").input_value() == "General, not saved."
                       and "not saved" in page.locator("#note-status").inner_text(), page.locator("#message").input_value())
+                # A paste longer than the box is cut by the browser. It has to be said, with how much is missing.
+                context.grant_permissions(["clipboard-read", "clipboard-write"], origin=f"http://127.0.0.1:{app.server_port}")
+                notes = page.locator(".paste-note")
+                page.evaluate("() => navigator.clipboard.writeText('y'.repeat(8250))")
+                page.fill("#message", "")
+                page.focus("#message")
+                page.keyboard.press("ControlOrMeta+v")
+                wait_until(lambda: len(page.locator("#message").input_value()) == 8000)
+                said = notes.inner_text() if notes.count() else "nothing said"
+                check("a paste that was cut says how much was left out", "8,000" in said and "250" in said, said)
+                page.keyboard.press("Backspace")
+                check("the note goes when the text is shorter", notes.count() == 0)
+                page.evaluate("() => navigator.clipboard.writeText('short')")
+                page.fill("#message", "")
+                page.keyboard.press("ControlOrMeta+v")
+                check("a paste that fits says nothing", notes.count() == 0 and page.locator("#message").input_value() == "short")
                 page.click("#save-instructions")
                 wait_until(lambda: "saved locally" in page.locator("#note-status").inner_text())
                 check("saved instructions are saved in their own project",
