@@ -17,7 +17,7 @@ An early, inspectable Windows-first local AI application for Jason Moon.
 ### New in 0.1.9
 
 - What you type stays. A message typed while a reply is coming in is no longer wiped when the reply finishes, and an unsent message, its excerpts and changed instructions are kept for each project while the page is open.
-- A Word file's non-breaking hyphens are kept ("twenty-one", not "twentyone"). Files saved earlier keep the text they were read with; choose the file again to read it anew.
+- A Word file's non-breaking hyphens are kept ("twenty-one", not "twentyone"). A text box, or a passage moved with tracked changes on, is read once and in its place. Files saved earlier keep the text they were read with; choose the file again to read it anew.
 - Long text in scripts such as Ethiopic is no longer refused before its length in characters is checked.
 
 ## Downloads for Windows

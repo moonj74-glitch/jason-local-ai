@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 from zipfile import ZipFile
 
+from local_ai.documents import docx_text
 from local_ai.model import LocalModel, ModelUnavailable, build_context
 from local_ai.server import make_server
 from local_ai.storage import Store
@@ -212,6 +213,19 @@ class LocalAiTests(unittest.TestCase):
         saved = self.request("/api/sources", {"project_code": "GENERAL", "name": "Book.docx",
                                               "file_base64": b64encode(document.getvalue()).decode()})
         self.assertEqual(self.request(f"/api/project/GENERAL/source/{saved['id']}")["body"], "twenty-one")
+
+    def test_a_text_box_and_a_moved_passage_are_read_once_and_in_place(self):
+        box = "<w:txbxContent><w:p><w:r><w:t>Boxed.</w:t></w:r></w:p></w:txbxContent>"
+        document = BytesIO()
+        with ZipFile(document, "w") as archive:
+            archive.writestr("word/document.xml", f'''<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><w:body>
+                <w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>Before</w:t></w:r>
+                <w:r><mc:AlternateContent><mc:Choice>{box}</mc:Choice><mc:Fallback>{box}</mc:Fallback></mc:AlternateContent></w:r>
+                <w:r><w:t> and after.</w:t></w:r></w:p>
+                <w:p><w:moveFrom><w:r><w:t>Moved.</w:t></w:r></w:moveFrom><w:ins><w:r><w:t>New.</w:t></w:r></w:ins></w:p>
+                <w:p><w:moveTo><w:r><w:t>Moved.</w:t></w:r></w:moveTo></w:p></w:body></w:document>''')
+        self.assertEqual(docx_text(document.getvalue()), "Before and after.\nBoxed.\nNew.\nMoved.")
 
     def test_the_longest_instructions_can_be_saved_in_any_script(self):
         text = "\u1230" * 12000       # Ethiopic: three bytes a letter

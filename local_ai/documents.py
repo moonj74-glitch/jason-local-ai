@@ -14,6 +14,8 @@ MAX_SOURCE_CHARS = 1_000_000
 MAX_SOURCE_REQUEST_BYTES = 4 * ((MAX_FILE_BYTES + 2) // 3) + 8192
 MAX_DOCX_XML_BYTES = 16 * 1024 * 1024
 WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
+MARKS = {WORD + "tab": "\t", WORD + "br": "\n", WORD + "cr": "\n", WORD + "noBreakHyphen": "-"}
 
 
 def docx_text(raw: bytes) -> str:
@@ -37,15 +39,25 @@ def docx_text(raw: bytes) -> str:
         raise ValueError("The Word file has no supported document body.")
 
     paragraphs = []
-    for node in body.iter():
-        if node.tag == WORD + "p":
-            paragraphs.append([])
-        elif paragraphs and node.tag == WORD + "t":
-            paragraphs[-1].append(node.text or "")
-        elif paragraphs and node.tag == WORD + "noBreakHyphen":
-            paragraphs[-1].append("-")
-        elif paragraphs and node.tag in (WORD + "br", WORD + "cr", WORD + "tab"):
-            paragraphs[-1].append("\t" if node.tag == WORD + "tab" else "\n")
+
+    def read(element, words) -> None:
+        for node in element:
+            if node.tag in (WORD + "moveFrom", WORD + "pPr", FALLBACK):
+                continue        # where a moved passage was; settings such as tab stops; Word's second copy of a text box
+            if node.tag == WORD + "p":      # also a text box's own paragraph, which follows the one it is anchored in
+                paragraphs.append([])
+                read(node, paragraphs[-1])
+                continue
+            if node.tag == WORD + "t":
+                words.append(node.text or "")
+            elif node.tag in MARKS:
+                words.append(MARKS[node.tag])
+            read(node, words)
+
+    try:
+        read(body, [])
+    except RecursionError as exc:
+        raise ValueError("Could not read the Word document body. Open the file in Word and save it as .docx.") from exc
     return "\n".join("".join(parts) for parts in paragraphs)
 
 
