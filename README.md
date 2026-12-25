@@ -2,7 +2,7 @@
 
 An early, inspectable Windows-first local AI application for Jason Moon.
 
-**Current status:** v0.1.8 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes from two reviews, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, backup and restore, and a local handoff packet; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
+**Current status:** v0.1.9 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes from two reviews, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, backup and restore, and a local handoff packet; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
 
 ## What it already does
 
@@ -13,6 +13,12 @@ An early, inspectable Windows-first local AI application for Jason Moon.
 - User-selected Word, plain-text, and Markdown files saved as project sources, with explicit excerpts for grounded questions.
 - Portable JSON export, stored local chat history, and no cloud fallback.
 - Loopback-only app and model connections, token-protected writes, and no external frontend assets.
+
+### New in 0.1.9
+
+- What you type stays. A message typed while a reply is coming in is no longer wiped when the reply finishes, and an unsent message, its excerpts and changed instructions are kept for each project while the page is open.
+- A Word file's non-breaking hyphens are kept ("twenty-one", not "twentyone"). Files saved earlier keep the text they were read with; choose the file again to read it anew.
+- Long text in scripts such as Ethiopic is no longer refused before its length in characters is checked.
 
 ## Downloads for Windows
 

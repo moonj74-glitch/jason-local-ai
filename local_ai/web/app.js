@@ -4,6 +4,8 @@ const $ = (id) => document.getElementById(id);
 const state = { token: "", projects: [], current: "GENERAL", busy: false, sourceMaxBytes: 0, models: null,
   requestId: "", switching: false, switchTimer: 0, conversation: null, ledger: [], ledgerChanges: [] };
 const ledgerDrafts = new Map();
+const writingDrafts = new Map();     // what was typed in each project and not sent or saved yet
+let savedInstructions = "";
 let projectRequest = 0;
 let openedSource;
 
@@ -316,18 +318,21 @@ function renderConversations(conversations, currentId) {
   select.value = currentId ? String(currentId) : "";
 }
 
-async function loadChat(code, conversationId, clearComposer = false) {
+// `sent` is what has just been sent, as {prompt, evidence}. Only that is cleared: anything typed since stays.
+async function loadChat(code, conversationId, sent = null) {
   const query = conversationId ? `?conversation=${encodeURIComponent(conversationId)}` : "";
   const detail = await api(`/api/project/${encodeURIComponent(code)}${query}`);
   if (state.current !== code) return detail;
   state.conversation = detail.conversation_id;
   renderConversations(detail.conversations, detail.conversation_id);
   renderMessages(detail.messages);
-  if (clearComposer) {
-    $("message").value = "";
-    $("evidence-text").value = "";
-    $("search-results").replaceChildren();
-    $("source-status").textContent = "";
+  if (sent) {
+    if ($("message").value.trim() === sent.prompt) $("message").value = "";
+    if ($("evidence-text").value === sent.evidence) {
+      $("evidence-text").value = "";
+      $("search-results").replaceChildren();
+      $("source-status").textContent = "";
+    }
   }
   return detail;
 }
@@ -409,16 +414,33 @@ $("ledger-edit-form").addEventListener("submit", async (event) => {
   }
 });
 
-async function selectProject(code) {
+// `restored`: the data was just replaced from a backup, so numbers of saved sources may mean something else now.
+async function selectProject(code, restored = false) {
   if (state.busy) return;
   const request = ++projectRequest;
   const detail = await api(`/api/project/${encodeURIComponent(code)}`);
   if (request !== projectRequest || state.busy) return;
-  if (state.current !== code) {
+  const moved = state.current !== code;
+  if (moved || restored) {
     if ($("source-dialog").open) $("source-dialog").close();
     handoff.passages = [];             // a handoff never mixes projects
     clearHandoffPreview();
     $("handoff-count").textContent = "0";
+    $("source-file").value = "";
+    $("source-status").textContent = "";
+    $("search-results").replaceChildren();
+    $("source-query").value = "";
+    if (restored) $("evidence-text").value = "";
+  }
+  const typed = $("instructions").value;
+  let unsaved = typed !== savedInstructions ? typed : null;
+  if (moved) {
+    writingDrafts.set(state.current, { message: $("message").value, evidence: $("evidence-text").value, instructions: unsaved });
+    const draft = writingDrafts.get(code) || { message: "", evidence: "", instructions: null };
+    $("message").value = draft.message;
+    $("evidence-text").value = draft.evidence;
+    if (draft.evidence) $("evidence-panel").open = true;
+    unsaved = draft.instructions;
     ledgerDrafts.set(state.current, [$("entry-status").value, $("entry-body").value, $("entry-source").value]);
     const [entryStatus, body, source] = ledgerDrafts.get(code) || ["proposed", "", ""];
     $("entry-status").value = entryStatus;
@@ -428,16 +450,11 @@ async function selectProject(code) {
   state.current = code;
   $("project-code").textContent = detail.project.code;
   $("project-title").textContent = detail.project.title;
-  $("instructions").value = detail.project.instructions;
-  $("note-status").textContent = "";
+  savedInstructions = detail.project.instructions;
+  $("instructions").value = unsaved === null ? savedInstructions : unsaved;
+  note(unsaved !== null && unsaved !== savedInstructions ? "Your changed instructions are here but not saved yet." : "");
   $("error").hidden = true;
   $("chat-note").hidden = true;
-  $("message").value = "";
-  $("evidence-text").value = "";
-  $("source-file").value = "";
-  $("source-status").textContent = "";
-  $("search-results").replaceChildren();
-  $("source-query").value = "";
   state.conversation = detail.conversation_id;
   projectButtons();
   renderConversations(detail.conversations, detail.conversation_id);
@@ -684,7 +701,7 @@ async function runReply(body, userText) {
     });
     if (reply.answer) {
       state.conversation = reply.conversation_id;
-      await loadChat(code, reply.conversation_id, userText !== null);
+      await loadChat(code, reply.conversation_id, userText !== null ? body : null);
       chatNote(reply);
       status(reply.stopped ? "Stopped" : `Replied: ${(reply.model || "local model").split("/").pop()}`, "ok");
     } else {
@@ -1009,8 +1026,7 @@ async function restoreBackup(backup) {
 async function reloadProjects() {
   state.projects = await api("/api/projects");
   const keep = state.projects.some((project) => project.code === state.current) ? state.current : "GENERAL";
-  state.current = "";
-  await selectProject(keep);
+  await selectProject(keep, true);
 }
 
 function showRecovery(recovery) {
@@ -1035,8 +1051,14 @@ function chatNote(reply) {
 }
 
 $("save-instructions").addEventListener("click", async () => {
+  const code = state.current;
+  const instructions = $("instructions").value;
   try {
-    await api("/api/instructions", { project_code: state.current, instructions: $("instructions").value });
+    await api("/api/instructions", { project_code: code, instructions });
+    const draft = writingDrafts.get(code);
+    if (draft && draft.instructions === instructions) draft.instructions = null;
+    if (state.current !== code) return;
+    savedInstructions = instructions;
     note("Instructions saved locally.");
   } catch (error) { note(error.message, true); }
 });

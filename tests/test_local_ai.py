@@ -204,6 +204,23 @@ class LocalAiTests(unittest.TestCase):
         self.assertEqual(self.request(f"/api/project/GENERAL/source/{saved['id']}")["body"],
                          "First\tline\nTable text")
 
+    def test_a_non_breaking_hyphen_in_word_stays_a_hyphen(self):
+        document = BytesIO()
+        with ZipFile(document, "w") as archive:
+            archive.writestr("word/document.xml", '''<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body><w:p><w:r><w:t>twenty</w:t><w:noBreakHyphen/><w:t>one</w:t></w:r></w:p></w:body></w:document>''')
+        saved = self.request("/api/sources", {"project_code": "GENERAL", "name": "Book.docx",
+                                              "file_base64": b64encode(document.getvalue()).decode()})
+        self.assertEqual(self.request(f"/api/project/GENERAL/source/{saved['id']}")["body"], "twenty-one")
+
+    def test_the_longest_instructions_can_be_saved_in_any_script(self):
+        text = "\u1230" * 12000       # Ethiopic: three bytes a letter
+        request = urllib.request.Request(self.root + "/api/instructions", method="POST", headers={
+            "Content-Type": "application/json", "X-LAI-Token": self.token},
+            data=json.dumps({"project_code": "GENERAL", "instructions": text}, ensure_ascii=False).encode())
+        with urllib.request.urlopen(request, timeout=3) as response:
+            self.assertEqual(json.loads(response.read())["instructions"], text)
+
     def test_export_contains_local_project_records_and_messages(self):
         self.store.create_project("LYRICS", "Lyrics")
         self.store.add_entry("LYRICS", "accepted", "Keep this line", "Jason, test instruction")

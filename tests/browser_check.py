@@ -163,6 +163,49 @@ def main() -> int:
                 check("deep nesting and 75,000 characters of links render", True)
                 print(f"        (reply shown {seconds:.1f} s after Send)")
 
+                # What is typed and not sent or saved yet stays, whatever else happens on the page.
+                FakeLlamaCpp.reply_text = "A slow answer to the first question."
+                held: list = []
+                context.route("**/api/project/GENERAL?conversation=*", lambda route: held.append(route))     # the page's own reading of the chat waits
+                page.fill("#message", "First question.")
+                page.click("#send")
+                page.fill("#message", "The next question, typed while the answer comes in.")
+                wait_until(lambda: page.wait_for_timeout(50) or held)
+                held[0].continue_()
+                wait_until(lambda: "A slow answer" in messages.inner_text() and page.locator("#send").inner_text().startswith("Send"))
+                context.unroute("**/api/project/GENERAL?conversation=*")
+                check("text typed while a reply comes in is kept", page.locator("#message").input_value()
+                      == "The next question, typed while the answer comes in.", page.locator("#message").input_value())
+                page.fill("#instructions", "Changed and not saved.")
+                page.locator("#projects button").first.click()
+                page.wait_for_timeout(500)
+                check("clicking the open project keeps what was typed",
+                      page.locator("#message").input_value().startswith("The next question")
+                      and page.locator("#instructions").input_value() == "Changed and not saved.")
+                store.create_project("OTHER", "Other project")
+                page.reload()
+                wait_until(lambda: page.locator("#projects button").count() == 2)
+                wait_until(lambda: page.locator("#send").is_enabled())
+                page.fill("#message", "For General.")
+                page.fill("#instructions", "General, not saved.")
+                page.locator("#projects button", has_text="OTHER").click()
+                wait_until(lambda: page.locator("#project-code").inner_text() == "OTHER")
+                check("another project starts empty", page.locator("#message").input_value() == ""
+                      and page.locator("#instructions").input_value() == "")
+                page.fill("#message", "For Other.")
+                page.locator("#projects button", has_text="GENERAL").click()
+                wait_until(lambda: page.locator("#project-code").inner_text() == "GENERAL")
+                check("coming back brings back this project's own text", page.locator("#message").input_value() == "For General."
+                      and page.locator("#instructions").input_value() == "General, not saved."
+                      and "not saved" in page.locator("#note-status").inner_text(), page.locator("#message").input_value())
+                page.click("#save-instructions")
+                wait_until(lambda: "saved locally" in page.locator("#note-status").inner_text())
+                check("saved instructions are saved in their own project",
+                      store.project("GENERAL")["instructions"] == "General, not saved."
+                      and store.project("OTHER")["instructions"] == "")
+                page.fill("#message", "")
+                page.locator("#evidence-panel summary").first.click()
+
                 # Handoff packet: built locally, preview goes stale on any change, Copy copies only the preview.
                 chats_before = len(FakeLlamaCpp.chats)
                 page.fill("#source-query", "lighthouse storm Agnes")

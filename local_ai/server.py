@@ -40,6 +40,9 @@ def default_data_dir() -> Path:
     return Path.home() / ".local" / "share" / "jason-local-ai"
 
 
+# The longest text the page can send (a handoff's five 4,000-character fields, or a message with its excerpts) in any
+# script: up to 4 bytes a character. The limits on characters are checked where each text is used.
+MAX_REQUEST_BYTES = 100_000
 REQUEST_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 DATA_CHANGES = frozenset({"/api/projects", "/api/instructions", "/api/ledger", "/api/ledger/update", "/api/sources",
                           "/api/conversations"})
@@ -434,9 +437,9 @@ def make_server(store: Store, model: LocalModel, port: int = 8765,
             try:
                 route = urlsplit(self.path).path
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= (MAX_SOURCE_REQUEST_BYTES if route == "/api/sources" else 30000):
+                if not 0 < size <= (MAX_SOURCE_REQUEST_BYTES if route == "/api/sources" else MAX_REQUEST_BYTES):
                     raise ValueError("Choose a nonempty file up to 8 MiB." if route == "/api/sources"
-                                     else "Request must contain at most 30 KB of JSON.")
+                                     else "That is too much text for one request.")
                 payload = json.loads(self.rfile.read(size))
                 if not isinstance(payload, dict):
                     raise ValueError("JSON object required.")

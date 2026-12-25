@@ -42,6 +42,8 @@ def docx_text(raw: bytes) -> str:
             paragraphs.append([])
         elif paragraphs and node.tag == WORD + "t":
             paragraphs[-1].append(node.text or "")
+        elif paragraphs and node.tag == WORD + "noBreakHyphen":
+            paragraphs[-1].append("-")
         elif paragraphs and node.tag in (WORD + "br", WORD + "cr", WORD + "tab"):
             paragraphs[-1].append("\t" if node.tag == WORD + "tab" else "\n")
     return "\n".join("".join(parts) for parts in paragraphs)
