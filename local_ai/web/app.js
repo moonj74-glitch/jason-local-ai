@@ -422,6 +422,7 @@ async function selectProject(code, restored = false) {
   if (request !== projectRequest || state.busy) return;
   const moved = state.current !== code;
   if (moved || restored) {
+    document.querySelectorAll(".paste-note").forEach((line) => line.remove());
     if ($("source-dialog").open) $("source-dialog").close();
     handoff.passages = [];             // a handoff never mixes projects
     clearHandoffPreview();
@@ -548,6 +549,34 @@ function selectedExcerpt() {
   }
   return excerpt;
 }
+
+// A field with a limit cuts a longer paste without a word, and the end of the text is gone. This says so, beside the
+// field, until the text is shorter again. What was pasted is still on the clipboard.
+function pasteNote(field, left) {
+  let line = field.nextElementSibling;
+  if (!line || !line.classList.contains("paste-note")) {
+    if (!left) return;
+    line = document.createElement("p");
+    line.className = "paste-note error";
+    line.setAttribute("role", "status");
+    field.after(line);
+  }
+  if (!left) { line.remove(); return; }
+  const more = ["message", "evidence-text"].includes(field.id) ? " Longer text can be saved as a source." : "";
+  line.textContent = `This box holds ${field.maxLength.toLocaleString("en-US")} characters. The last ${left.toLocaleString("en-US")} of what you pasted did not fit and were left out.${more}`;
+}
+document.addEventListener("paste", (event) => {
+  const field = event.target;
+  if (!(field.maxLength > 0) || field.readOnly) return;
+  const text = (event.clipboardData?.getData("text") || "").replace(/\r\n?/g, "\n");
+  const room = field.maxLength - (field.value.length - (field.selectionEnd - field.selectionStart));
+  pasteNote(field, Math.max(0, text.length - Math.max(0, room)));
+});
+document.addEventListener("input", (event) => {
+  const field = event.target;
+  if (field.maxLength > 0 && field.value.length < field.maxLength) pasteNote(field, 0);
+});
+document.addEventListener("submit", (event) => event.target.querySelectorAll(".paste-note").forEach((line) => line.remove()));
 
 $("use-source").addEventListener("click", () => {
   const excerpt = selectedExcerpt();
