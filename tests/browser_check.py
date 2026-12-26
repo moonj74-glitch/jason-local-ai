@@ -164,16 +164,30 @@ def main() -> int:
                 print(f"        (reply shown {seconds:.1f} s after Send)")
 
                 # What is typed and not sent or saved yet stays, whatever else happens on the page.
-                FakeLlamaCpp.reply_text = "A slow answer to the first question."
+                FakeLlamaCpp.reply_text = ("A slow answer to the first question.\n\n1. Create it:\n   ```python\n   def f():\n       return 1\n\n"
+                                           "   x = f()\n   ```\n2. Run it")
                 held: list = []
                 context.route("**/api/project/GENERAL?conversation=*", lambda route: held.append(route))     # the page's own reading of the chat waits
                 page.fill("#message", "First question.")
                 page.click("#send")
                 page.fill("#message", "The next question, typed while the answer comes in.")
                 wait_until(lambda: page.wait_for_timeout(50) or held)
+                page.click("#new-project")
+                page.fill("#new-code", "OTHER")
+                page.fill("#new-title", "Other project")
+                page.locator("#project-form button[type=submit]").click()
+                wait_until(lambda: not page.locator("#project-dialog").is_visible())
+                check("a project made while a reply comes in is in the list", page.locator("#projects button", has_text="OTHER").count() == 1)
                 held[0].continue_()
                 wait_until(lambda: "A slow answer" in messages.inner_text() and page.locator("#send").inner_text().startswith("Send"))
                 context.unroute("**/api/project/GENERAL?conversation=*")
+                last = page.locator("#messages .bubble.assistant").last
+                check("a code block inside a list step stays code, and the next step stays a step",
+                      last.locator("pre").count() == 1 and "Run it" not in last.locator("pre").inner_text()
+                      and "    return 1" in last.locator("pre").inner_text() and last.locator("li", has_text="Run it").count() == 1,
+                      last.inner_html()[:600])
+                check("a screen reader hears the new reply once, not the whole chat", page.locator("#messages[aria-live]").count() == 0
+                      and page.locator("#reply-spoken").text_content() == FakeLlamaCpp.reply_text)
                 check("text typed while a reply comes in is kept", page.locator("#message").input_value()
                       == "The next question, typed while the answer comes in.", page.locator("#message").input_value())
                 page.fill("#instructions", "Changed and not saved.")
@@ -182,7 +196,6 @@ def main() -> int:
                 check("clicking the open project keeps what was typed",
                       page.locator("#message").input_value().startswith("The next question")
                       and page.locator("#instructions").input_value() == "Changed and not saved.")
-                store.create_project("OTHER", "Other project")
                 page.reload()
                 wait_until(lambda: page.locator("#projects button").count() == 2)
                 wait_until(lambda: page.locator("#send").is_enabled())

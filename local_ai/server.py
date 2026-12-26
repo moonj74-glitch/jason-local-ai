@@ -143,6 +143,10 @@ class _Generating:
                 self.paused = False
 
 
+class AppServer(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"     # on Windows, reuse lets a second copy share a port that is already in use
+
+
 def make_server(store: Store, model: LocalModel, port: int = 8766,
                 catalog: ModelCatalog | None = None, runner=None) -> ThreadingHTTPServer:
     token = secrets.token_urlsafe(32)
@@ -525,7 +529,11 @@ def make_server(store: Store, model: LocalModel, port: int = 8766,
             except (ValueError, TypeError) as exc:
                 self.send_json(400, {"error": str(exc)})
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    try:
+        return AppServer(("127.0.0.1", port), Handler)
+    except OSError as exc:
+        raise OSError(f"Port {port} is already in use. Jason Local AI may already be open. "
+                      "Close its other window and try again.") from exc
 
 
 def main():
@@ -534,7 +542,11 @@ def main():
         raise SystemExit("LAI_PORT must be a valid local port.")
     store = Store(default_data_dir() / "local-ai.sqlite3")
     model = LocalModel()
-    with make_server(store, model, port) as server:
+    try:
+        server = make_server(store, model, port)
+    except OSError as exc:
+        raise SystemExit(str(exc))
+    with server:
         print(f"Jason Local AI {__version__}: http://127.0.0.1:{port}")
         print("All chats and records are local. No cloud provider is configured.")
         print("This manual start talks to a model server started separately, which is not protected by the app's "

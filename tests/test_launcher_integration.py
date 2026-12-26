@@ -490,13 +490,42 @@ class LauncherIntegrationTests(unittest.TestCase):
         self.assertEqual(self.launch(), 0)
         self.assertEqual(self.launched(), [QWEN])
 
+    def test_a_usable_model_is_offered_when_none_has_worked_before(self):
+        self.catalog.update(next_model="Deleted.gguf")
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(len(self.launched()), 1)
+
+    def test_a_broken_model_does_not_shrink_the_others_working_memory(self):
+        self.catalog.mark_working(QWEN)
+        self.catalog.set_context(16384)
+        self.catalog.update(next_model=OTHER)
+        self.behaviour[OTHER] = "exit"
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.launched(), [OTHER, OTHER, QWEN])
+        self.assertEqual(self.catalog.context_choice(), 16384)
+        catalog = ModelCatalog(self.data / SETTINGS_FILE, self.runtime)
+        runner = launcher.ModelRunner(self.exe, catalog, "http://127.0.0.1:1", "key")
+        runner.name, started = QWEN, []
+
+        def start(name, _path, size):
+            started.append((name, size))
+            if name == OTHER:
+                raise RuntimeError("cannot load")
+
+        with mock.patch.object(runner, "start", side_effect=start), mock.patch.object(runner, "stop_model"):
+            runner._switch_lock.acquire()
+            runner._switch(OTHER)
+        self.assertEqual(started, [(OTHER, 16384), (OTHER, 4096), (QWEN, 16384)])
+        self.assertEqual(catalog.context_choice(), 16384)
+
     def test_no_working_fallback_fails_clearly(self):
         self.catalog.update(next_model=OTHER)
         self.behaviour[OTHER] = "exit"
+        (self.runtime / QWEN).unlink()
         with mock.patch("sys.stderr") as stderr:
             self.assertEqual(self.launch(), 1)
         printed = "".join(call.args[0] for call in stderr.write.call_args_list)
-        self.assertIn("No other model that has worked before", printed)
+        self.assertIn("No other usable model", printed)
         self.assertEqual(FakeProcess.live, 0)
         self.assertEqual(self.opened, [])
 

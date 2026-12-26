@@ -318,6 +318,7 @@ class CitationTests(Harness, unittest.TestCase):
         gap = check('"The Willow Street footbridge reopened … the town council voted 5–2"', self.EVIDENCE)
         self.assertEqual(gap["status"], "ok", "an ellipsis joins parts that appear in order")
         self.assertEqual(check("No quotes here at all.", self.EVIDENCE)["status"], "none")
+        self.assertEqual(check('The "old" bridge on Willow Street was called "new" by residents.', self.EVIDENCE)["status"], "none")
         self.assertEqual(check('He said "this is quoted text here" today.', "")["status"], "unchecked")
         self.assertEqual(split_user_message("Q\n\n[Supplied evidence]\nE"), ("Q", "E"))
         self.assertEqual(split_user_message("Just a question"), ("Just a question", ""))

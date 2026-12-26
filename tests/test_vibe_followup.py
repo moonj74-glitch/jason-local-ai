@@ -235,7 +235,7 @@ class LauncherFailureTests(unittest.TestCase):
         self.assertIn("Required local file missing", printed)
 
     def test_model_exiting_during_load_marks_failed_and_leaves_no_process(self):
-        self.behaviour[QWEN] = "exit"
+        self.behaviour[QWEN] = self.behaviour[OTHER] = "exit"     # the only other model fails too
         with mock.patch("sys.stderr") as stderr, mock.patch("sys.stdout") as stdout:
             code = self.launch()
         self.assertEqual(code, 1)
@@ -284,8 +284,8 @@ class SettingsRaceTests(unittest.TestCase):
             "from local_ai.models import ModelCatalog\n"
             "catalog = ModelCatalog(Path(sys.argv[1]))\n"
             "original = catalog.load\n"
-            "def slow_load():\n"
-            "    data = original()\n"
+            "def slow_load(**options):\n"
+            "    data = original(**options)\n"
             "    time.sleep(float(sys.argv[3]))\n"
             "    return data\n"
             "catalog.load = slow_load\n"

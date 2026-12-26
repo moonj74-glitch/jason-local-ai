@@ -208,11 +208,11 @@ class ModelRunner:
         except RuntimeError as first:
             if ctx_size == CONTEXT_SIZES[0] or self.closed:
                 return str(first)
-            self.catalog.set_context(CONTEXT_SIZES[0])
             try:
                 self.start(name, path, CONTEXT_SIZES[0])
             except RuntimeError as second:
                 return str(second)
+            self.catalog.set_context(CONTEXT_SIZES[0])     # only now: a broken model must not shrink the others
         self.catalog.mark_working(name)
         self.catalog.update(next_model=name, last_launch={"model": name, "status": "ready", "at": stamp()})
         return ""
@@ -259,14 +259,19 @@ def _ask(prompt: str) -> str:
 
 
 def offer_fallback(catalog: ModelCatalog, failed: str, tried: set[str]) -> str:
-    """Offer the most recent other working model; returns its name or raises RuntimeError."""
+    """Offer the most recent other working model, or else any usable one in the folder; returns its name or raises RuntimeError."""
     data = catalog.load()
     target = next((name for name in catalog.working_history(data)
                    if name != failed and name not in tried and not catalog.describe_file(name, data)["problem"]), "")
+    kind = "the last working model"
     if not target:
-        raise RuntimeError("No other model that has worked before is available. "
-                           "Choose a model in the app, or set LAI_MODEL_FILE, and start again.")
-    answer = _ask(f"Press Enter to start the last working model, {Path(target).name}, instead, or type Q to quit: ")
+        kind = "another model in your folder"
+        target = next((entry["file"] for entry in catalog.installed(data)
+                       if entry["file"] != failed and entry["file"] not in tried and not entry["problem"]), "")
+    if not target:
+        raise RuntimeError(f"No other usable model was found in {catalog.model_dir(data)}. "
+                           "Put a model file (.gguf) there, or set LAI_MODEL_FILE, and start again.")
+    answer = _ask(f"Press Enter to start {kind}, {Path(target).name}, instead, or type Q to quit: ")
     if answer.lower() == "q":
         raise KeyboardInterrupt
     catalog.update(next_model=target)
@@ -328,9 +333,10 @@ def main() -> int:
         runner = ModelRunner(executable, catalog, model_url, api_key)
         with make_server(store, LocalModel(model_url, api_key=api_key), APP_PORT, catalog, runner) as app:
             tried: set[str] = set()
+            standard_only = ""
             while True:
                 name, model_path = choose_model(catalog, tried)
-                ctx_size = catalog.context_choice()
+                ctx_size = CONTEXT_SIZES[0] if name == standard_only else catalog.context_choice()
                 print(f"Starting {model_path.name}. Keep this window open while you use Jason Local AI. "
                       "The first start after switching the computer on can take a few minutes.", flush=True)
                 catalog.update(launched_model=name, last_launch={"model": name, "status": "starting", "at": stamp()})
@@ -341,7 +347,7 @@ def main() -> int:
                     print(f"{model_path.name} did not start: {exc}", flush=True)
                     if ctx_size != CONTEXT_SIZES[0]:
                         # A larger working memory may not fit this GPU. Go back to the standard size first.
-                        catalog.set_context(CONTEXT_SIZES[0])
+                        standard_only = name
                         print(f"Trying {model_path.name} again with the standard working memory "
                               f"({CONTEXT_SIZES[0]:,} tokens).", flush=True)
                         continue
@@ -350,6 +356,8 @@ def main() -> int:
                     tried.add(name)
                     offer_fallback(catalog, name, tried)
                     continue
+                if name == standard_only:
+                    catalog.set_context(CONTEXT_SIZES[0])
                 catalog.mark_working(name)
                 catalog.update(last_launch={"model": name, "status": "ready", "at": stamp()})
                 print(f"Jason Local AI is ready at {browser_url} using {model_path.name}", flush=True)

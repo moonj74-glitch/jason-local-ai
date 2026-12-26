@@ -12,7 +12,7 @@ from .search import fold
 
 
 EVIDENCE_MARKER = "\n\n[Supplied evidence]\n"
-_QUOTE = re.compile(r"[\"“”]([^\"“”\n]{12,600})[\"“”]")
+_QUOTE = re.compile(r"[\"“”]([^\"“”\n]{0,600})[\"“”]")
 _SOURCE_REF = re.compile(r"\b(?:saved\s+)?source\s*#\s*(\d+)\b", re.IGNORECASE)
 _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…|\[\s*\.\.\.\s*\])\s*")
 
@@ -60,7 +60,7 @@ def quote_found(quote: str, evidence_normal: str) -> bool:
 def check(answer: str, evidence: str) -> dict:
     """Returns {"status": "none" | "ok" | "warning" | "unchecked", "quotes": [...], "sources": [...], "summary": str}."""
     quotes = [match.group(1).strip() for match in _QUOTE.finditer(answer)]
-    quotes = [quote for quote in dict.fromkeys(quotes) if len(quote.split()) >= 3]
+    quotes = [quote for quote in dict.fromkeys(quotes) if len(quote) >= 12 and len(quote.split()) >= 3]
     cited = list(dict.fromkeys(int(number) for number in _SOURCE_REF.findall(answer)))
     if not quotes and not cited:
         return {"status": "none", "quotes": [], "sources": [], "summary": ""}

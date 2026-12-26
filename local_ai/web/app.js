@@ -135,6 +135,8 @@ function tableCells(line) {
   return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
 }
 
+const FENCE = /^\s*(```|~~~)/;
+
 function renderMarkdown(text, depth = 0) {
   const root = document.createDocumentFragment();
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
@@ -149,7 +151,7 @@ function renderMarkdown(text, depth = 0) {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    const fence = line.match(/^\s*(```|~~~)/);
+    const fence = line.match(FENCE);
     if (fence) {
       flush();
       const code = [];
@@ -207,7 +209,7 @@ function renderMarkdown(text, depth = 0) {
           items.push({ indent: match[1].replace(/\t/g, "    ").length, ordered: /\d/.test(match[2]),
                        number: parseInt(match[2], 10) || 1, text: match[3] });
           i += 1;
-        } else if (items.length && lines[i].trim() && /^\s+/.test(lines[i])) {
+        } else if (items.length && lines[i].trim() && /^\s+/.test(lines[i]) && !FENCE.test(lines[i])) {
           items[items.length - 1].text += `\n${lines[i].trim()}`;
           i += 1;
         } else break;
@@ -698,6 +700,7 @@ async function runReply(body, userText) {
   const code = state.current;
   const container = $("messages");
   if (container.querySelector(".empty-state")) container.replaceChildren();
+  $("reply-spoken").textContent = "";
   let pendingUser = null;
   let replaced = null;
   if (userText !== null) {
@@ -731,6 +734,7 @@ async function runReply(body, userText) {
     if (reply.answer) {
       state.conversation = reply.conversation_id;
       await loadChat(code, reply.conversation_id, userText !== null ? body : null);
+      $("reply-spoken").textContent = reply.answer;
       chatNote(reply);
       status(reply.stopped ? "Stopped" : `Replied: ${(reply.model || "local model").split("/").pop()}`, "ok");
     } else {
@@ -1309,6 +1313,7 @@ $("project-form").addEventListener("submit", async (event) => {
   try {
     const project = await api("/api/projects", { code: $("new-code").value.trim().toUpperCase(), title: $("new-title").value });
     state.projects = await api("/api/projects");
+    projectButtons();                  // selectProject stops early while a reply is being written
     $("project-dialog").close();
     $("project-form").reset();
     await selectProject(project.code);

@@ -108,6 +108,34 @@ class CatalogTests(unittest.TestCase):
         self.catalog = ModelCatalog(self.root / "data" / SETTINGS_FILE)
         self.catalog.set_model_dir(str(self.models))
 
+    def test_a_blocked_read_never_wipes_the_saved_settings(self):
+        real, path = Path.read_text, self.catalog.path
+
+        def blocked(times):
+            left = [times]
+
+            def read(this, *args, **kwargs):
+                if this == path and left[0]:
+                    left[0] -= 1
+                    raise PermissionError("held by a scanner")
+                return real(this, *args, **kwargs)
+            return mock.patch.object(Path, "read_text", read)
+
+        with blocked(1):
+            self.catalog.update(ctx_size=8192)
+        self.assertEqual((self.catalog.load()["model_dir"], self.catalog.context_choice()), (str(self.models), 8192))
+        for change in (lambda: self.catalog.update(ctx_size=16384), lambda: self.catalog.mark_working(QWEN)):
+            with blocked(99), mock.patch.object(self.catalog, "resolve", return_value=self.models / QWEN), self.assertRaises(PermissionError):
+                change()
+            self.assertEqual((self.catalog.load()["model_dir"], self.catalog.context_choice()), (str(self.models), 8192))
+
+    def test_a_second_copy_cannot_share_the_port(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "a.sqlite3")
+            with make_server(store, LocalModel("http://127.0.0.1:1"), 0) as first:
+                with self.assertRaisesRegex(OSError, "may already be open"):
+                    make_server(store, LocalModel("http://127.0.0.1:1"), first.server_port)
+
     def test_header_reading(self):
         info = inspect_gguf(self.models / QWEN)
         self.assertEqual((info["architecture"], info["name"], info["problem"]), ("qwen35", "Qwen3.5 4B", None))

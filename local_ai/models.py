@@ -159,12 +159,23 @@ class ModelCatalog:
         self.default_dir = Path(default_dir) if default_dir else None
 
     # ---- settings file -------------------------------------------------
-    def load(self) -> dict:
+    def load(self, strict: bool = False) -> dict:
+        """`strict` is for reads that are saved again: a file that is there but can't be opened raises instead of reading as empty."""
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            for attempt in range(5):
+                try:
+                    data = json.loads(self.path.read_text(encoding="utf-8"))
+                    break
+                except PermissionError:
+                    # Windows: a virus scanner or editor can hold the file open for a moment.
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.1)
             if not isinstance(data, dict):
                 data = {}
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            if strict and isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError):
+                raise
             data = {}
         data["format"] = SETTINGS_FORMAT
         return data
@@ -192,7 +203,7 @@ class ModelCatalog:
 
     def update(self, **changes) -> dict:
         with _SETTINGS_LOCK, _cross_process_lock(self.path):
-            return self.save({**self.load(), **changes})
+            return self.save({**self.load(strict=True), **changes})
 
     def context_choice(self, data: dict | None = None) -> int:
         """Working memory for the next launch; APPv3's 4096 unless another offered size was saved."""
@@ -327,7 +338,7 @@ class ModelCatalog:
         if not name or not self.resolve(name) or not self.resolve(name).is_file():
             return
         with _SETTINGS_LOCK, _cross_process_lock(self.path):
-            data = self.load()
+            data = self.load(strict=True)
             history = self.working_history(data)
             if history[:1] != [name] or data.get("last_working") != name:
                 history = [name] + [h for h in history if h != name]

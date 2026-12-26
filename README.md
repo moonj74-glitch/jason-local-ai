@@ -2,7 +2,7 @@
 
 An early, inspectable Windows-first local AI application for Jason Moon.
 
-**Current status:** v0.1.9 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes from two reviews, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, backup and restore, and a local handoff packet; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
+**Current status:** v0.1.10 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes from two reviews, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, backup and restore, and a local handoff packet; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
 
 ## What it already does
 
@@ -13,6 +13,14 @@ An early, inspectable Windows-first local AI application for Jason Moon.
 - User-selected Word, plain-text, and Markdown files saved as project sources, with explicit excerpts for grounded questions.
 - Portable JSON export, stored local chat history, and no cloud fallback.
 - Loopback-only app and model connections, token-protected writes, and no external frontend assets.
+
+### New in 0.1.10
+
+- Saved model settings are never wiped when another program holds the file for a moment.
+- A model that fails to start no longer shrinks the working memory of the others, and any other usable model is offered in its place.
+- A second copy can't share the port. It says the program may already be open.
+- The citation check no longer treats the words between two short quotes as a quote.
+- A project made while a reply is coming in shows in the list, code inside a list step stays code, and a screen reader hears each finished reply once.
 
 ### New in 0.1.9
 
