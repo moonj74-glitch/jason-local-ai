@@ -735,7 +735,8 @@ async function runReply(body, userText) {
     if (reply.answer) {
       state.conversation = reply.conversation_id;
       await loadChat(code, reply.conversation_id, userText !== null ? body : null);
-      $("reply-spoken").textContent = reply.answer;
+      const check = reply.citation_check;
+      $("reply-spoken").textContent = reply.answer + (check && check.status !== "none" ? "\n" + check.summary : "");
       chatNote(reply);
       status(reply.stopped ? "Stopped" : `Replied: ${(reply.model || "local model").split("/").pop()}`, "ok");
     } else {

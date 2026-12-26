@@ -3,6 +3,7 @@
 from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime
+import errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
@@ -532,6 +533,8 @@ def make_server(store: Store, model: LocalModel, port: int = 8766,
     try:
         return AppServer(("127.0.0.1", port), Handler)
     except OSError as exc:
+        if exc.errno != errno.EADDRINUSE:
+            raise
         raise OSError(f"Port {port} is already in use. Jason Local AI may already be open. "
                       "Close its other window and try again.") from exc
 

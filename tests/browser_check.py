@@ -165,7 +165,7 @@ def main() -> int:
 
                 # What is typed and not sent or saved yet stays, whatever else happens on the page.
                 FakeLlamaCpp.reply_text = ("A slow answer to the first question.\n\n1. Create it:\n   ```python\n   def f():\n       return 1\n\n"
-                                           "   x = f()\n   ```\n2. Run it")
+                                           "   x = f()\n   ```\n2. Run it\n\nHe said \"the council never met\".")
                 held: list = []
                 context.route("**/api/project/GENERAL?conversation=*", lambda route: held.append(route))     # the page's own reading of the chat waits
                 page.fill("#message", "First question.")
@@ -187,7 +187,8 @@ def main() -> int:
                       and "    return 1" in last.locator("pre").inner_text() and last.locator("li", has_text="Run it").count() == 1,
                       last.inner_html()[:600])
                 check("a screen reader hears the new reply once, not the whole chat", page.locator("#messages[aria-live]").count() == 0
-                      and page.locator("#reply-spoken").text_content() == FakeLlamaCpp.reply_text)
+                      and page.locator("#reply-spoken").text_content()
+                      == FakeLlamaCpp.reply_text + "\n" + last.locator("details.citation summary").text_content())
                 check("text typed while a reply comes in is kept", page.locator("#message").input_value()
                       == "The next question, typed while the answer comes in.", page.locator("#message").input_value())
                 page.fill("#instructions", "Changed and not saved.")

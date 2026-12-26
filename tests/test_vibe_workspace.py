@@ -9,6 +9,7 @@ not a real browser, and are marked as such.
 """
 
 from base64 import b64encode
+import errno
 from http.client import HTTPConnection
 import hashlib
 import json
@@ -21,6 +22,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from local_ai.citations import check as check_citations, split_user_message
 from local_ai.model import LocalModel
@@ -408,6 +410,17 @@ class CitationBatteryTests(unittest.TestCase):
         long = "the harbor master said it is unsafe to swim today " * 14
         got = check_citations(f'He wrote "{long.strip()}" and "council vote was 5-2" too.', long + "\ncouncil vote was 5-2")
         self.assertEqual([(q["text"], q["found"]) for q in got["quotes"]], [(long.strip(), True), ("council vote was 5-2", True)])
+
+    def test_a_quote_on_two_lines_does_not_hide_the_next_one(self):
+        got = check_citations('He wrote "the bridge reopened\nin March" and "the council voted 9-0".', "The bridge reopened in March.")
+        self.assertEqual((got["status"], [q["found"] for q in got["quotes"]]), ("warning", [True, False]))
+        got = check_citations('It is 5" wide.\n\nHe wrote "the council voted 9-0".', "The bridge reopened in March.")
+        self.assertEqual([q["text"] for q in got["quotes"]], ["the council voted 9-0"])
+
+    def test_only_a_port_in_use_is_called_in_use(self):
+        for error, words in ((OSError(errno.EADDRINUSE, "taken"), "already in use"), (PermissionError(errno.EACCES, "not allowed"), "not allowed")):
+            with mock.patch("local_ai.server.AppServer", side_effect=error), self.assertRaisesRegex(OSError, words):
+                make_server(mock.MagicMock(), mock.MagicMock(), 80, mock.MagicMock())
 
     def test_source_number_spellings_and_statuses(self):
         evidence = "Source: Notes.md (saved source #3)\nexcerpt text here"
