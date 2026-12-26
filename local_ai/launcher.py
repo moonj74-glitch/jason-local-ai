@@ -212,7 +212,8 @@ class ModelRunner:
                 self.start(name, path, CONTEXT_SIZES[0])
             except RuntimeError as second:
                 return str(second)
-            self.catalog.set_context(CONTEXT_SIZES[0])     # only now: a broken model must not shrink the others
+            if self.catalog.context_choice() == ctx_size:   # a choice made while it loaded is kept
+                self.catalog.set_context(CONTEXT_SIZES[0])     # only now: a broken model must not shrink the others
         self.catalog.mark_working(name)
         self.catalog.update(next_model=name, last_launch={"model": name, "status": "ready", "at": stamp()})
         return ""
@@ -261,13 +262,14 @@ def _ask(prompt: str) -> str:
 def offer_fallback(catalog: ModelCatalog, failed: str, tried: set[str]) -> str:
     """Offer the most recent other working model, or else any usable one in the folder; returns its name or raises RuntimeError."""
     data = catalog.load()
+    out = {os.path.normcase(name) for name in (failed, *tried)}      # Windows opens QWEN.gguf and qwen.gguf as one file
     target = next((name for name in catalog.working_history(data)
-                   if name != failed and name not in tried and not catalog.describe_file(name, data)["problem"]), "")
+                   if os.path.normcase(name) not in out and not catalog.describe_file(name, data)["problem"]), "")
     kind = "the last working model"
     if not target:
         kind = "another model in your folder"
         target = next((entry["file"] for entry in catalog.installed(data)
-                       if entry["file"] != failed and entry["file"] not in tried and not entry["problem"]), "")
+                       if os.path.normcase(entry["file"]) not in out and not entry["problem"]), "")
     if not target:
         raise RuntimeError(f"No other usable model was found in {catalog.model_dir(data)}. "
                            "Put a model file (.gguf) there, or set LAI_MODEL_FILE, and start again.")
@@ -322,6 +324,8 @@ def main() -> int:
     runner = None
     try:
         if port_in_use(MODEL_PORT):
+            if port_in_use(APP_PORT):
+                raise RuntimeError("Jason Local AI may already be open. Look for its window, or its tab in your browser.")
             raise RuntimeError(f"Port {MODEL_PORT} is already in use. Close the previous model-server window and try again.")
         executable = server_executable()
         model_url = f"http://{HOST}:{MODEL_PORT}"

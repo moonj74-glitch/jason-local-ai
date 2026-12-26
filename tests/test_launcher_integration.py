@@ -7,7 +7,7 @@ GPU, a real model or Jason's data.
 
 from base64 import b64encode
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -517,6 +517,31 @@ class LauncherIntegrationTests(unittest.TestCase):
             runner._switch(OTHER)
         self.assertEqual(started, [(OTHER, 16384), (OTHER, 4096), (QWEN, 16384)])
         self.assertEqual(catalog.context_choice(), 16384)
+
+    def test_a_working_memory_choice_made_during_the_retry_is_kept(self):
+        self.catalog.set_context(16384)
+        runner = launcher.ModelRunner(self.exe, self.catalog, "http://127.0.0.1:1", "key")
+
+        def start(_name, _path, size):
+            if size == 16384:
+                raise RuntimeError("too large")
+            self.catalog.set_context(8192)
+
+        with mock.patch.object(runner, "start", side_effect=start):
+            self.assertEqual(runner._load(QWEN), "")
+        self.assertEqual(self.catalog.context_choice(), 8192)
+
+    @unittest.skipUnless(os.name == "nt", "Windows treats capital and small letters in file names alike")
+    def test_the_broken_model_is_not_offered_again_in_other_letters(self):
+        with mock.patch.object(launcher, "_ask", return_value=""):
+            self.assertRaisesRegex(RuntimeError, "No other usable", launcher.offer_fallback, self.catalog, QWEN.upper(), {OTHER})
+
+    def test_a_second_start_says_it_may_already_be_open(self):
+        import contextlib
+        said = StringIO()
+        with mock.patch.object(launcher, "port_in_use", return_value=True), contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            self.assertNotEqual(launcher.main(), 0)
+        self.assertIn("may already be open", said.getvalue())
 
     def test_no_working_fallback_fails_clearly(self):
         self.catalog.update(next_model=OTHER)

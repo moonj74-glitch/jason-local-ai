@@ -414,6 +414,8 @@ class CitationBatteryTests(unittest.TestCase):
     def test_a_quote_on_two_lines_does_not_hide_the_next_one(self):
         got = check_citations('He wrote "the bridge reopened\nin March" and "the council voted 9-0".', "The bridge reopened in March.")
         self.assertEqual((got["status"], [q["found"] for q in got["quotes"]]), ("warning", [True, False]))
+        got = check_citations('It was 5" wide. "The council voted unanimously."', "The bridge reopened in March.")
+        self.assertEqual([quote["text"] for quote in got["quotes"]], ["The council voted unanimously."])
         got = check_citations('It is 5" wide.\n\nHe wrote "the council voted 9-0".', "The bridge reopened in March.")
         self.assertEqual([q["text"] for q in got["quotes"]], ["the council voted 9-0"])
 
