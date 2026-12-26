@@ -404,6 +404,11 @@ class CitationBatteryTests(unittest.TestCase):
         self.assertEqual(check_citations('It says "safe to swim today because of the storm".', evidence)["status"],
                          "warning")
 
+    def test_a_very_long_quote_does_not_shift_the_next_one(self):
+        long = "the harbor master said it is unsafe to swim today " * 14
+        got = check_citations(f'He wrote "{long.strip()}" and "council vote was 5-2" too.', long + "\ncouncil vote was 5-2")
+        self.assertEqual([(q["text"], q["found"]) for q in got["quotes"]], [(long.strip(), True), ("council vote was 5-2", True)])
+
     def test_source_number_spellings_and_statuses(self):
         evidence = "Source: Notes.md (saved source #3)\nexcerpt text here"
         for answer, expected in [("see source #3", "ok"), ("see Source # 3", "ok"),

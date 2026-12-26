@@ -12,7 +12,7 @@ from .search import fold
 
 
 EVIDENCE_MARKER = "\n\n[Supplied evidence]\n"
-_QUOTE = re.compile(r"[\"“”]([^\"“”\n]{0,600})[\"“”]")
+_QUOTE = re.compile(r"[\"“”]([^\"“”\n]*)[\"“”]")
 _SOURCE_REF = re.compile(r"\b(?:saved\s+)?source\s*#\s*(\d+)\b", re.IGNORECASE)
 _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…|\[\s*\.\.\.\s*\])\s*")
 

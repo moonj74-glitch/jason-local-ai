@@ -196,6 +196,7 @@ def main() -> int:
                 check("clicking the open project keeps what was typed",
                       page.locator("#message").input_value().startswith("The next question")
                       and page.locator("#instructions").input_value() == "Changed and not saved.")
+                check("the hidden spoken copy goes when a project is opened", page.locator("#reply-spoken").text_content() == "")
                 page.reload()
                 wait_until(lambda: page.locator("#projects button").count() == 2)
                 wait_until(lambda: page.locator("#send").is_enabled())

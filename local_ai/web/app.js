@@ -288,6 +288,7 @@ function bubble(role, text, options = {}) {
 function renderMessages(messages) {
   const container = $("messages");
   container.replaceChildren();
+  $("reply-spoken").textContent = "";
   if (!messages.length) {
     const section = document.createElement("section");
     section.className = "empty-state";
