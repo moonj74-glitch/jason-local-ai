@@ -416,6 +416,8 @@ class CitationBatteryTests(unittest.TestCase):
         self.assertEqual((got["status"], [q["found"] for q in got["quotes"]]), ("warning", [True, False]))
         got = check_citations('It was 5" wide. "The council voted unanimously."', "The bridge reopened in March.")
         self.assertEqual([quote["text"] for quote in got["quotes"]], ["The council voted unanimously."])
+        got = check_citations('He kept one "reel.\nThen "the band broke up in 1999" he said.', "The bridge reopened in March.")
+        self.assertIn("the band broke up in 1999", [quote["text"] for quote in got["quotes"] if quote["found"] is False])
         got = check_citations('It is 5" wide.\n\nHe wrote "the council voted 9-0".', "The bridge reopened in March.")
         self.assertEqual([q["text"] for q in got["quotes"]], ["the council voted 9-0"])
 

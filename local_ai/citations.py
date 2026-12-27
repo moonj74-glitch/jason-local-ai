@@ -59,7 +59,11 @@ def quote_found(quote: str, evidence_normal: str) -> bool:
 
 def check(answer: str, evidence: str) -> dict:
     """Returns {"status": "none" | "ok" | "warning" | "unchecked", "quotes": [...], "sources": [...], "summary": str}."""
-    quotes = [match.group(1).strip() for match in _QUOTE.finditer(answer)]
+    # A mark that is never closed would swallow the start of the next quotation, so whole lines are also read by themselves.
+    lines = answer.split("\n")
+    marks = [sum(line.count(mark) for mark in '"“”') for line in lines]
+    whole = [line for line, count in zip(lines, marks) if count % 2 == 0] if any(count % 2 for count in marks) else []
+    quotes = [match.group(1).strip() for text in [answer, *whole] for match in _QUOTE.finditer(text)]
     quotes = [quote for quote in dict.fromkeys(quotes) if len(quote) >= 12 and len(quote.split()) >= 3]
     cited = list(dict.fromkeys(int(number) for number in _SOURCE_REF.findall(answer)))
     if not quotes and not cited:
