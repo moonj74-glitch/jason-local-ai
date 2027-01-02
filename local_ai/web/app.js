@@ -756,7 +756,10 @@ async function runReply(body, userText) {
     }
     refreshModels();
   } catch (error) {
-    undoPending();
+    if (text.trim()) {      // what arrived is nowhere else: leave it on the page
+      if (replaced) replaced.hidden = false;
+      pendingReply.append(element("p", "This reply is not saved. Copy what you want to keep before you go on.", "helper cut-off"));
+    } else undoPending();
     $("error").textContent = error.message;
     $("error").hidden = false;
     status("No local reply", "error");

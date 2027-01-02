@@ -61,6 +61,16 @@ def docx_text(raw: bytes) -> str:
     return "\n".join("".join(parts) for parts in paragraphs)
 
 
+def text_encoding(raw: bytes) -> str:
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "utf-16"
+    # UTF-16 without its mark: every second byte of ordinary text is zero. No readable UTF-8 file has zero bytes.
+    first, second = raw[::2].count(0), raw[1::2].count(0)
+    if len(raw) % 2 == 0 and max(first, second) > len(raw) / 4 and max(first, second) > 10 * min(first, second):
+        return "utf-16-le" if second > first else "utf-16-be"
+    return "utf-8-sig"
+
+
 def read_source(name: str, encoded: str) -> str:
     if (not isinstance(name, str) or not 1 <= len(name) <= 255
             or any(char in name for char in ("/", "\\")) or any(ord(char) < 32 for char in name)):
@@ -79,9 +89,8 @@ def read_source(name: str, encoded: str) -> str:
     if extension == ".docx":
         text = docx_text(raw)
     else:
-        encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
         try:
-            text = raw.decode(encoding)
+            text = raw.decode(text_encoding(raw))
         except UnicodeError as exc:
             raise ValueError("Save the text file as UTF-8 and choose it again.") from exc
     text = text.replace("\r\n", "\n").replace("\r", "\n")

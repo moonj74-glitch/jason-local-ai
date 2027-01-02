@@ -62,6 +62,16 @@ def with_citation_checks(messages: list[dict]) -> list[dict]:
     return checked
 
 
+def data_problem(exc: sqlite3.Error) -> str:
+    """What went wrong with the saved data, in words that say what to do, with the database's own words behind them."""
+    for words, plain in (("is full", "The disk is full. Make some room on it, then try again."),
+                         ("locked", "Another program is using the data. Wait a moment or close that program, then try again."),
+                         ("readonly", "Windows does not let this app write to its data folder.")):
+        if words in str(exc):
+            return f"Your data could not be read or saved. {plain} ({exc})"
+    return f"Your data could not be read or saved: {exc}"
+
+
 def backup_dir(store: Store) -> Path:
     return store.path.parent / "backups"
 
@@ -437,7 +447,7 @@ def make_server(store: Store, model: LocalModel, port: int = 8766,
                 except (ModelUnavailable, ValueError, sqlite3.Error) as exc:
                     if not started:
                         raise   # nothing was sent yet: answer with an ordinary JSON error and status
-                    emit({"type": "error", "error": str(exc)})
+                    emit({"type": "error", "error": data_problem(exc) if isinstance(exc, sqlite3.Error) else str(exc)})
             finally:
                 with active_lock:
                     active.pop(request_id, None)
@@ -525,7 +535,7 @@ def make_server(store: Store, model: LocalModel, port: int = 8766,
                 self.send_json(500 if exc.outcome == "recovery_required" else 400,
                                {"error": str(exc), "restore": {"outcome": exc.outcome, "copies": exc.copies}})
             except sqlite3.Error as exc:
-                self.send_json(500, {"error": f"Your data could not be read or saved: {exc}"})
+                self.send_json(500, {"error": data_problem(exc)})
             except OSError as exc:
                 self.send_json(500, {"error": f"Local settings could not be saved: {exc}"})
             except (ValueError, TypeError) as exc:

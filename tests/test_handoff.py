@@ -77,7 +77,7 @@ class HandoffPreviewTests(Harness, unittest.TestCase):
         quoted = "\n".join("> " + line for line in ALPHA_TEXT[a["start"]:a["end"]].strip().splitlines())
         self.assertIn(quoted, packet)
         digest = hashlib.sha256(ALPHA_TEXT.encode("utf-8")).hexdigest()
-        self.assertIn("Version: version not recorded.", packet)
+        self.assertIn("Version: not recorded.", packet)
         self.assertIn(f"SHA-256 of the saved text: {digest} (identifies the saved text, not a file version)", packet)
 
     def test_missing_reference_and_optional_fields_are_shown_honestly(self):

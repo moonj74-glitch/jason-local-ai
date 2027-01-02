@@ -10,6 +10,7 @@ import json
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 import re
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -300,11 +301,31 @@ def main() -> int:
                       str(selection))
                 page.click("#close-handoff")
 
+                shown_before = messages.inner_text()
+                FakeLlamaCpp.reply_text, save = "A long answer worth keeping.", store.save_exchange
+
+                def full(*_args, **_kwargs):
+                    raise sqlite3.OperationalError("database or disk is full")
+
+                store.save_exchange = full
+                page.fill("#message", "Will this be saved?")
+                page.click("#send")
+                wait_until(lambda: bool(page.locator("#error").inner_text().strip()))
+                store.save_exchange = save
+                check("a reply that can't be saved stays on the page and says so",
+                      "A long answer worth keeping." in messages.inner_text() and "not saved" in messages.inner_text()
+                      and shown_before in messages.inner_text() and "disk is full" in page.locator("#error").inner_text()
+                      and page.locator("#message").input_value() == "Will this be saved?", page.locator("#error").inner_text())
+                page.click("#send")
+                wait_until(lambda: page.locator("#message").input_value() == "")
+                check("sent again, it is saved and the mark is gone", "not saved" not in messages.inner_text()
+                      and messages.inner_text().count("A long answer worth keeping.") == 1, messages.inner_text()[-200:])
+
                 llama.shutdown()
                 llama.server_close()
                 page.fill("#message", "Is anyone there?")
                 page.click("#send")
-                seconds = wait_until(lambda: bool(page.locator("#error").inner_text().strip()))
+                seconds = wait_until(lambda: page.locator("#error").is_visible())
                 shown = page.locator("#error").inner_text()
                 check("a stopped model fails visibly, without fallback", "No cloud fallback" in shown, shown)
                 print(f"        (error shown {seconds:.1f} s after Send)")

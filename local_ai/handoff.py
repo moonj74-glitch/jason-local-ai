@@ -92,7 +92,7 @@ def build_packet(store: Store, code, payload: dict) -> dict:
             "",
             f"[{number}] Saved source #{ex['source_id']} \"{ex['name']}\", passage {ex['position'] + 1}, "
             f"characters {ex['start']:,}-{ex['end']:,}",
-            f"Version: version not recorded. Saved in Jason Local AI {ex['created_at']}. "
+            f"Version: not recorded. Saved in Jason Local AI {ex['created_at']}. "
             f"SHA-256 of the saved text: {ex['text_digest']} (identifies the saved text, not a file version).",
             _quoted(ex["text"]),
         ]

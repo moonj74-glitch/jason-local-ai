@@ -2,7 +2,7 @@
 
 An early, inspectable Windows-first local AI application for Jason Moon.
 
-**Current status:** v0.1.10 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes from two reviews, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, backup and restore, and a local handoff packet; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
+**Current status:** v0.1.11 candidate (APPv3 0.1.2 plus the model picker, Vibe's fixes from two reviews, working-memory handling, a Windows self-check, streamed replies with Stop, in-app model switching, separate chats, formatted replies, editable memory records, passage search, a citation check, a view of what the model was told, backup and restore, and a local handoff packet; not yet checked on the Windows laptop). The Python API and static UI can run without third-party Python packages. A separate downloaded **llama.cpp** model server performs inference. This repository contains **no model weights, private manuscripts, training data, or API credentials**.
 
 ## What it already does
 
@@ -28,6 +28,8 @@ An early, inspectable Windows-first local AI application for Jason Moon.
 - A reply that was stopped, or that reached the length limit, says so under it from now on, also when you open the chat again and in the data export.
 - Pressing Stop after **Regenerate** leaves the earlier reply in the chat. What had arrived of the new one is in the data export.
 - The citation check also checks quotations of two words or more, when excerpts were sent. A single quoted word is not checked.
+- When a reply can't be saved, or the model stops partway, what had arrived stays on the page, marked as not saved, so you can copy it. A full disk, or data in use by another program, is told in plain words.
+- A text file saved as UTF-16 without its usual mark is read, not refused.
 
 ### New in 0.1.9
 
@@ -124,7 +126,7 @@ Choose your actual drive and folder. No folder in this repository contains perso
 2. Select the saved source and click **Open selected source**. Highlight a passage and choose **Add to chat** to include it in the next message. A short source can be used in full. Once you send the message, the selected excerpt is stored with the local chat.
 3. Choose **Draft memory note** to prepare a ledger entry with the filename and source ID. Review the text and status, then click **Add record**. Accepted decisions and holds are included in future messages for that project. Uploading a document alone does not add anything to model context or approve a decision.
 
-Files are read one at a time, up to 8 MiB and 1,000,000 extracted characters. Chat excerpts and memory drafts are limited to 4,000 characters each. Word import saves document-body text, including table text, without page layout, images, comments, or tracked-change review data. The original file remains separate. Plain-text and Markdown input supports UTF-8 and UTF-16 with a byte-order mark.
+Files are read one at a time, up to 8 MiB and 1,000,000 extracted characters. Chat excerpts and memory drafts are limited to 4,000 characters each. Word import saves document-body text, including table text, without page layout, images, comments, or tracked-change review data. The original file remains separate. Plain-text and Markdown input supports UTF-8 and UTF-16.
 
 To move to another computer, stop LAI and copy `local-ai.sqlite3` (and `model-settings.json`, if you want the model choice too) from the old data folder to the data folder on the new computer. This carries your projects, instructions, notes, chats, and saved source text. Copy your original files separately if you want those too. Install the app and a compatible local model runtime on the new computer before launching it.
 
