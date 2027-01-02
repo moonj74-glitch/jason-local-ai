@@ -156,6 +156,25 @@ def main() -> int:
                 check("Regenerate resends the whole excerpt", EVIDENCE in resent, resent[-300:])
                 check("Regenerate replaces the reply on screen", "Summary" not in messages.inner_text())
 
+                def stop_early(start):
+                    FakeLlamaCpp.reply_text, FakeLlamaCpp.chunk_delay = "halfway " * 80, 0.05
+                    start()
+                    wait_until(lambda: "halfway halfway" in messages.inner_text())
+                    page.locator("#send").click()       # says Stop while a reply comes in
+                    wait_until(lambda: page.locator("#chat-note").is_visible())
+                    FakeLlamaCpp.chunk_delay = 0.0
+
+                stop_early(lambda: page.get_by_role("button", name="Regenerate").last.click())
+                check("stopping a new try leaves the earlier reply on screen",
+                      "Regenerated:" in messages.inner_text() and "halfway" not in messages.inner_text()
+                      and "earlier one is still here" in page.locator("#chat-note").inner_text(), messages.inner_text())
+                page.fill("#message", "A question stopped halfway.")
+                stop_early(lambda: page.click("#send"))
+                page.reload()
+                wait_until(lambda: "halfway" in messages.inner_text())
+                check("a stopped reply still says so after a reload",
+                      messages.inner_text().count("stopped before it was finished") == 1, messages.inner_text())
+
                 FakeLlamaCpp.reply_text = "> " * 3000 + "deep\n\n" + "[a](b)" * 12500
                 page.fill("#message", "Stress the formatter.")
                 page.click("#send")

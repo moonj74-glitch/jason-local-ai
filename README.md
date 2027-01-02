@@ -22,6 +22,13 @@ An early, inspectable Windows-first local AI application for Jason Moon.
 - The citation check no longer treats the words between two short quotes as a quote.
 - A project made while a reply is coming in shows in the list, code inside a list step stays code, and a screen reader hears each finished reply once.
 
+### New in 0.1.11
+
+- A backup now notices a changed word. Each new backup holds a fingerprint of everything in it, and one that no longer matches is refused. Backups made earlier still work, but what they say can't be checked this way.
+- A reply that was stopped, or that reached the length limit, says so under it from now on, also when you open the chat again and in the data export.
+- Pressing Stop after **Regenerate** leaves the earlier reply in the chat. What had arrived of the new one is in the data export.
+- The citation check also checks quotations of two words or more, when excerpts were sent. A single quoted word is not checked.
+
 ### New in 0.1.9
 
 - What you type stays. A message typed while a reply is coming in is no longer wiped when the reply finishes, and an unsent message, its excerpts and changed instructions are kept for each project while the page is open.
@@ -151,7 +158,7 @@ Under a reply that quotes text or cites a saved source number, a short line repo
 
 ### Backups and restore
 
-**Backups and restore** (left side) makes a complete copy of your projects, chats, memory records, record history and saved sources in a `backups` folder inside your data folder, and lists the backups with their contents. **Restore** replaces all current data with a backup, after first making a backup of the current data, so a restore can itself be undone. Before your data is touched, a side copy of the backup is brought up to date, checked for missing or orphaned records, and tried out by saving to it. Then your data is replaced in one step. Backups and restores run one at a time, and no reply or other change can start during a restore.
+**Backups and restore** (left side) makes a complete copy of your projects, chats, memory records, record history and saved sources in a `backups` folder inside your data folder, and lists the backups with their contents. **Restore** replaces all current data with a backup, after first making a backup of the current data, so a restore can itself be undone. Before your data is touched, a side copy of the backup is brought up to date, checked for missing or orphaned records and for anything that changed since it was saved, and tried out by saving to it. Then your data is replaced in one step. Backups and restores run one at a time, and no reply or other change can start during a restore.
 
 If a restore doesn't work, the message says which of these happened:
 

@@ -265,6 +265,12 @@ function bubble(role, text, options = {}) {
   else if (role === "assistant" && options.formatted) { content.classList.add("formatted"); content.append(renderMarkdown(text)); }
   else content.textContent = text;
   card.append(label, content);
+  const cutOff = options.message && options.message.cut_off;
+  if (cutOff) {
+    card.append(element("p", cutOff === "length"
+      ? "This reply reached the length limit, so its ending is missing."
+      : "This reply was stopped before it was finished, so its ending is missing.", "helper cut-off"));
+  }
   if (role === "assistant" && options.actions && text.trim()) {
     const check = options.message && options.message.citation_check;
     if (check && check.status !== "none") card.append(citationBadge(check));
@@ -276,7 +282,7 @@ function bubble(role, text, options = {}) {
     if (options.isLast) {
       const again = element("button", "Regenerate", "link-button");
       again.type = "button";
-      again.title = "Ask the model again. The current reply is replaced on screen and kept in your data.";
+      again.title = "Ask the model again. The current reply is replaced on screen and kept in your data. If you press Stop, it stays.";
       again.addEventListener("click", regenerate);
       actions.append(again);
     }
@@ -736,7 +742,8 @@ async function runReply(body, userText) {
       state.conversation = reply.conversation_id;
       await loadChat(code, reply.conversation_id, userText !== null ? body : null);
       const check = reply.citation_check;
-      $("reply-spoken").textContent = reply.answer + (check && check.status !== "none" ? "\n" + check.summary : "");
+      const kept = reply.stopped && reply.regenerated;     // the earlier reply is still the one shown
+      $("reply-spoken").textContent = kept ? "" : reply.answer + (check && check.status !== "none" ? "\n" + check.summary : "");
       chatNote(reply);
       status(reply.stopped ? "Stopped" : `Replied: ${(reply.model || "local model").split("/").pop()}`, "ok");
     } else {
@@ -1075,7 +1082,8 @@ function tokensText(tokens) {
 
 function chatNote(reply) {
   const notes = [];
-  if (reply.stopped) notes.push("You stopped this reply. What had arrived is saved.");
+  if (reply.stopped && reply.regenerated) notes.push("You stopped the new reply, so the earlier one is still here. What had arrived of the new one is in the local data export.");
+  else if (reply.stopped) notes.push("You stopped this reply. What had arrived is saved.");
   if (reply.truncated) notes.push("This reply reached the length limit. Send “continue” to get the rest.");
   if (reply.history_dropped) {
     const size = reply.context_tokens ? ` of ${tokensText(reply.context_tokens)}` : "";

@@ -58,8 +58,11 @@ def _discard(path: Path) -> None:
             pass
 
 
+SEAL = "backup_seal"       # in a backup only: the fingerprint of everything else in it, so a changed word is noticed
+
+
 def _fingerprint(path: Path, readable: bool = False) -> str | None:
-    """One value for everything in a database: its schema and every row. None when it can't be read.
+    """One value for everything in a database: its schema and every row, a backup's seal left out. None when it can't be read.
     With readable=True, text that isn't valid raises instead."""
     def text(raw: bytes) -> bytes:
         if readable:
@@ -73,6 +76,8 @@ def _fingerprint(path: Path, readable: bool = False) -> str | None:
             db.text_factory = text
             tables = db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall()
             for kind, name, sql in tables:
+                if name == SEAL.encode():
+                    continue
                 whole.update(repr((kind, name, sql)).encode())
                 if kind == b"table" and not (sql or b"").upper().startswith(b"CREATE VIRTUAL"):
                     quoted = name.decode("utf-8").replace('"', '""')
@@ -87,11 +92,26 @@ def _fingerprint(path: Path, readable: bool = False) -> str | None:
     return whole.hexdigest()
 
 
+def _seal(path: Path) -> None:
+    """Writes the fingerprint of a finished copy into it. SQLite has no checksum of its own for what a row says."""
+    value = _fingerprint(path)
+    if value is None:
+        raise sqlite3.OperationalError("the copy could not be read back")
+    db = sqlite3.connect(path, timeout=10)
+    try:
+        with db:
+            db.execute(f"DROP TABLE IF EXISTS {SEAL}")
+            db.execute(f"CREATE TABLE {SEAL} (fingerprint TEXT NOT NULL)")
+            db.execute(f"INSERT INTO {SEAL} VALUES(?)", (value,))
+    finally:
+        db.close()
+
+
 # What each release's database holds. 0.1.6 added these together, so a file with only some of them has lost the rest.
 FIRST_TABLES = frozenset({"projects", "ledger", "messages"})
 ADDED_IN_0_1_6 = frozenset({"conversations", "ledger_changes", "source_passages"})
 MESSAGE_COLUMNS_IN_0_1_6 = frozenset({"conversation_id", "hidden"})
-MESSAGE_COLUMNS_IN_0_1_7 = frozenset({"evidence"})
+MESSAGE_COLUMNS_ADDED_LATER = frozenset({"evidence", "cut_off"})     # 0.1.7 and 0.1.11
 # Every record has to belong to something that is really there, in the same project.
 LINKS = (
     ("ledger", "projects", "p.code = x.project_code"),
@@ -132,7 +152,7 @@ def _check_records(db: sqlite3.Connection, up_to_date: bool) -> None:
                 missing.append(name)
             continue
         for column, _type, _required, key in columns:
-            if name == "messages" and ((column in MESSAGE_COLUMNS_IN_0_1_7 and not up_to_date)
+            if name == "messages" and ((column in MESSAGE_COLUMNS_ADDED_LATER and not up_to_date)
                                        or (column in MESSAGE_COLUMNS_IN_0_1_6 and not since_0_1_6)):
                 continue
             if column not in found[name] or (key and not found[name][column]):
@@ -191,6 +211,7 @@ class Store:
 
     @staticmethod
     def _prepare(db: sqlite3.Connection) -> None:
+        db.execute(f"DROP TABLE IF EXISTS {SEAL}")      # data in use changes, so a seal from a backup no longer fits it
         db.executescript(
             """
             CREATE TABLE IF NOT EXISTS projects (
@@ -279,6 +300,9 @@ class Store:
         if "evidence" not in columns:
             # 0.1.7: a question's excerpts, also kept apart from its text. NULL for replies and older messages.
             db.execute("ALTER TABLE messages ADD COLUMN evidence TEXT")
+        if "cut_off" not in columns:
+            # 0.1.11: why a reply has no ending, "stopped" or "length". NULL for a whole reply, and for older ones.
+            db.execute("ALTER TABLE messages ADD COLUMN cut_off TEXT")
         db.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id)")
         orphans = db.execute(
             "SELECT project_code, MIN(created_at) AS first FROM messages WHERE conversation_id IS NULL GROUP BY project_code"
@@ -473,10 +497,11 @@ class Store:
             return [dict(r) for r in rows]
 
     def save_exchange(self, code: str, user_text: str, assistant_text: str,
-                      conversation_id: int | None = None, evidence: str | None = None) -> int:
+                      conversation_id: int | None = None, evidence: str | None = None, cut_off: str | None = None) -> int:
         """Save one question and reply in a chat (the newest one when not given). Returns the chat id.
 
-        evidence is the excerpt text that user_text ends with after the marker, or None when it has none."""
+        evidence is the excerpt text that user_text ends with after the marker, or None when it has none.
+        cut_off says why the reply has no ending ("stopped" or "length"), or None when it is whole."""
         if not self.project(code):
             raise ValueError("Unknown project.")
         if conversation_id is None:
@@ -485,9 +510,9 @@ class Store:
             raise ValueError("That chat is not in this project.")
         with self.connection() as db:
             db.executemany(
-                "INSERT INTO messages(project_code,role,content,created_at,conversation_id,evidence) VALUES(?,?,?,?,?,?)",
-                [(code, "user", user_text, now(), conversation_id, evidence),
-                 (code, "assistant", assistant_text, now(), conversation_id, None)],
+                "INSERT INTO messages(project_code,role,content,created_at,conversation_id,evidence,cut_off) VALUES(?,?,?,?,?,?,?)",
+                [(code, "user", user_text, now(), conversation_id, evidence, None),
+                 (code, "assistant", assistant_text, now(), conversation_id, None, cut_off)],
             )
             title = db.execute("SELECT title FROM conversations WHERE id=?", (conversation_id,)).fetchone()["title"]
             if title == NEW_CHAT:
@@ -503,8 +528,11 @@ class Store:
             return visible[0], visible[1]
         return None
 
-    def replace_last_reply(self, code: str, conversation_id: int, reply_id: int, text: str) -> None:
-        """Regenerate: the old reply is hidden (kept, and still exported) and the new one takes its place."""
+    def replace_last_reply(self, code: str, conversation_id: int, reply_id: int, text: str,
+                           cut_off: str | None = None) -> None:
+        """Regenerate: the old reply is hidden (kept, and still exported) and the new one takes its place.
+        A new reply that was stopped doesn't take the place of the old one: then the new one is the hidden one."""
+        stopped = cut_off == "stopped"
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
@@ -515,9 +543,10 @@ class Store:
             if not last or last["id"] != reply_id:
                 db.rollback()
                 raise ValueError("The chat changed while the reply was being written. Nothing was replaced.")
-            db.execute("UPDATE messages SET hidden=1 WHERE id=?", (reply_id,))
-            db.execute("INSERT INTO messages(project_code,role,content,created_at,conversation_id) VALUES(?,?,?,?,?)",
-                       (code, "assistant", text, now(), conversation_id))
+            if not stopped:
+                db.execute("UPDATE messages SET hidden=1 WHERE id=?", (reply_id,))
+            db.execute("INSERT INTO messages(project_code,role,content,created_at,conversation_id,hidden,cut_off) "
+                       "VALUES(?,?,?,?,?,?,?)", (code, "assistant", text, now(), conversation_id, int(stopped), cut_off))
             db.commit()
         finally:
             db.close()
@@ -592,6 +621,7 @@ class Store:
         part = destination.with_name(destination.name + ".part")
         try:
             _copy_database(self.path, part)
+            _seal(part)
             part.replace(destination)
         finally:
             part.unlink(missing_ok=True)
@@ -607,6 +637,11 @@ class Store:
             if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("That backup is damaged.")
             _check_records(db, up_to_date)
+            # Backups made before 0.1.11 have no seal: what they say can't be checked.
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (SEAL,)).fetchone():
+                sealed = db.execute(f"SELECT fingerprint FROM {SEAL}").fetchone()
+                if not sealed or sealed[0] != _fingerprint(path):
+                    raise ValueError("That backup is damaged: something in it is no longer what was saved. Choose another backup.")
             return {"projects": db.execute("SELECT COUNT(*) FROM projects").fetchone()[0],
                     "messages": db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]}
         except sqlite3.Error as exc:
@@ -712,6 +747,11 @@ class Store:
         except Exception as second:
             self._write_note({"state": "failed", "started": now(), "copies": copies})
             return RestoreFailed(f"{_recovery_text('failed', copies)} ({cause}; then: {second})", "recovery_required", copies)
+        try:
+            with self.connection() as db:
+                db.execute(f"DROP TABLE IF EXISTS {SEAL}")
+        except sqlite3.Error:
+            pass        # the data is back; the next start removes it
         self._write_note(earlier)
         return RestoreFailed("The restore did not finish. Your data was checked and is the same as before it started. "
                              f"({cause})", "rolled_back")

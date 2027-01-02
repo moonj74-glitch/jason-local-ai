@@ -366,11 +366,12 @@ def make_server(store: Store, model: LocalModel, port: int = 8766,
             code, conversation_id = job["code"], job["conversation_id"]
             replied_with = ""
             if reply.text:
+                cut_off = "stopped" if reply.stopped else "length" if reply.truncated else None
                 if job["regenerate"]:
-                    store.replace_last_reply(code, conversation_id, job["reply_id"], reply.text)
+                    store.replace_last_reply(code, conversation_id, job["reply_id"], reply.text, cut_off)
                 else:
                     conversation_id = store.save_exchange(code, job["source_message"], reply.text, conversation_id,
-                                                          job["saved_evidence"])
+                                                          job["saved_evidence"], cut_off)
                 replied_with = catalog.match_running(reply.model_id)
                 try:
                     catalog.mark_working(replied_with)

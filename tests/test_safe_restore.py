@@ -62,9 +62,11 @@ class RestoreHarness(Harness):
             db.close()
 
     def edit(self, script):
-        """Changes the backup the way a faulty tool could, and proves SQLite itself still calls it intact."""
+        """Changes the backup the way a faulty tool could, and proves SQLite itself still calls it intact.
+        Its seal is taken out, as in a backup of an earlier release, so the other checks are what is tested."""
         db = sqlite3.connect(self.backup)
         try:
+            db.execute("DROP TABLE IF EXISTS backup_seal")
             db.executescript(script)
             db.commit()
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")

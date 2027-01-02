@@ -3,7 +3,7 @@
 This is a mechanical check, not a judgment of accuracy. It flags:
   - quoted passages that do not appear in the supplied excerpts, and
   - "saved source #N" references that were not among the supplied excerpts.
-A paraphrase cannot be checked this way, and a found quote can still be misused.
+A single quoted word is not checked: it is mostly emphasis. A paraphrase cannot be checked this way, and a found quote can still be misused.
 """
 
 import re
@@ -64,7 +64,9 @@ def check(answer: str, evidence: str) -> dict:
     marks = [sum(line.count(mark) for mark in '"“”') for line in lines]
     whole = [line for line, count in zip(lines, marks) if count % 2 == 0] if any(count % 2 for count in marks) else []
     quotes = [match.group(1).strip() for text in [answer, *whole] for match in _QUOTE.finditer(text)]
-    quotes = [quote for quote in dict.fromkeys(quotes) if len(quote) >= 12 and len(quote.split()) >= 3]
+    # With nothing to check against, only longer quotations are worth a note.
+    shortest = (1, 2) if evidence.strip() else (12, 3)
+    quotes = [quote for quote in dict.fromkeys(quotes) if len(quote) >= shortest[0] and len(quote.split()) >= shortest[1]]
     cited = list(dict.fromkeys(int(number) for number in _SOURCE_REF.findall(answer)))
     if not quotes and not cited:
         return {"status": "none", "quotes": [], "sources": [], "summary": ""}
