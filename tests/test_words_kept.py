@@ -63,6 +63,30 @@ class SealedBackupTests(RestoreHarness, unittest.TestCase):
         Store(copied).create_project("NEW", "New")
         self.assertEqual(Store.inspect_backup(copied)["projects"], 3)
 
+    def test_a_good_backup_made_by_an_earlier_release_from_sealed_data_is_accepted(self):
+        """Vibe's case: 0.1.10 restores a sealed backup, saves to it and backs it up, with the old seal still inside."""
+        live = self.data / "old-release.sqlite3"
+        storage._copy_database(self.backup, live)
+        for script in ("INSERT INTO projects VALUES ('SINCE','Since','','2026-11-02')", "UPDATE projects SET instructions='Be kind'"):
+            db = sqlite3.connect(live)
+            db.execute(script)
+            db.commit()
+            db.close()
+            self.backup.unlink()
+            storage._copy_database(live, self.backup)
+            self.assertEqual(self.seals(self.backup), 1)
+            self.assertEqual(Store.inspect_backup(self.backup)["projects"], 3)
+        live.unlink()
+        self.restore()
+        self.assertEqual(self.codes(), ["GENERAL", "KEEP", "SINCE"])
+
+    def test_the_count_kept_with_a_seal_is_the_files_own(self):
+        """Were it ever wrong, no damage would be noticed."""
+        db = sqlite3.connect(self.backup)
+        kept = db.execute("SELECT writes FROM backup_seal").fetchone()[0]
+        db.close()
+        self.assertEqual(kept, storage._writes(self.backup))
+
     def test_a_backup_from_before_seals_is_still_accepted(self):
         self.edit("")
         self.assertEqual(self.seals(self.backup), 0)

@@ -24,7 +24,7 @@ An early, inspectable Windows-first local AI application for Jason Moon.
 
 ### New in 0.1.11
 
-- A backup now notices a changed word. Each new backup holds a fingerprint of everything in it, and one that no longer matches is refused. Backups made earlier still work, but what they say can't be checked this way.
+- A backup now notices a changed word. Each new backup holds a fingerprint of everything in it, and one that no longer matches is refused. Backups made by an earlier version still work, but what they say can't be checked this way.
 - A reply that was stopped, or that reached the length limit, says so under it from now on, also when you open the chat again and in the data export.
 - Pressing Stop after **Regenerate** leaves the earlier reply in the chat. What had arrived of the new one is in the data export.
 - The citation check also checks quotations of two words or more, when excerpts were sent. A single quoted word is not checked.

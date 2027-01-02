@@ -92,17 +92,27 @@ def _fingerprint(path: Path, readable: bool = False) -> str | None:
     return whole.hexdigest()
 
 
+def _writes(path: Path) -> int:
+    """The count in a database file's header that SQLite raises each time it writes to the file. Damage doesn't."""
+    with open(path, "rb") as file:
+        return int.from_bytes(file.read(28)[24:], "big")
+
+
 def _seal(path: Path) -> None:
-    """Writes the fingerprint of a finished copy into it. SQLite has no checksum of its own for what a row says."""
+    """Writes the fingerprint of a finished copy into it. SQLite has no checksum of its own for what a row says.
+    The count of writes is kept with it: an earlier release can restore this copy, save to it and back it up with the
+    seal still inside. That seal no longer fits, but the backup is good."""
     value = _fingerprint(path)
     if value is None:
         raise sqlite3.OperationalError("the copy could not be read back")
-    db = sqlite3.connect(path, timeout=10)
+    db = sqlite3.connect(path, timeout=10, isolation_level=None)
     try:
-        with db:
-            db.execute(f"DROP TABLE IF EXISTS {SEAL}")
-            db.execute(f"CREATE TABLE {SEAL} (fingerprint TEXT NOT NULL)")
-            db.execute(f"INSERT INTO {SEAL} VALUES(?)", (value,))
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("BEGIN IMMEDIATE")       # one write, so the count after it is known
+        db.execute(f"DROP TABLE IF EXISTS {SEAL}")
+        db.execute(f"CREATE TABLE {SEAL} (fingerprint TEXT NOT NULL, writes INTEGER NOT NULL)")
+        db.execute(f"INSERT INTO {SEAL} VALUES(?,?)", (value, _writes(path) + 1))
+        db.execute("COMMIT")
     finally:
         db.close()
 
@@ -637,10 +647,10 @@ class Store:
             if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("That backup is damaged.")
             _check_records(db, up_to_date)
-            # Backups made before 0.1.11 have no seal: what they say can't be checked.
+            # Backups made by 0.1.10 or earlier have no seal, or one that was written over: what they say can't be checked.
             if db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (SEAL,)).fetchone():
-                sealed = db.execute(f"SELECT fingerprint FROM {SEAL}").fetchone()
-                if not sealed or sealed[0] != _fingerprint(path):
+                sealed = db.execute(f"SELECT fingerprint, writes FROM {SEAL}").fetchone()
+                if not sealed or (sealed[0] != _fingerprint(path) and sealed[1] == _writes(path)):
                     raise ValueError("That backup is damaged: something in it is no longer what was saved. Choose another backup.")
             return {"projects": db.execute("SELECT COUNT(*) FROM projects").fetchone()[0],
                     "messages": db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]}
