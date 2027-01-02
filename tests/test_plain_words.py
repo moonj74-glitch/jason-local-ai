@@ -20,8 +20,12 @@ class TextFileTests(unittest.TestCase):
             with self.subTest(encoding):
                 self.assertEqual(read(self.TEXT.encode(encoding)), self.TEXT)
 
+    def test_tabs_and_page_breaks_are_text(self):
+        self.assertEqual(read("one\ttwo\r\nthree\fnext page".encode("utf-16-le")), "one\ttwo\nthree\fnext page")
+
     def test_a_file_that_is_no_text_is_still_refused(self):
-        for raw in (bytes(200), b"\x01\x00\x00\x00" * 60, b"MZ\x90\x00" + bytes(range(256)) * 2, b"good text\0here", b"\0" * 99):
+        for raw in (bytes(200), b"\x01\x00\x00\x00" * 60, b"MZ\x90\x00" + bytes(range(256)) * 2, b"good text\0here", b"\0" * 99,
+                    b"\x01\x00" * 50, b"\x00\x02" * 50, bytes(b for c in range(1, 40) for b in (c, 0)), "text\x01".encode("utf-16-le")):
             with self.subTest(raw[:12]), self.assertRaises(ValueError):
                 read(raw)
 

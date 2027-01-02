@@ -89,10 +89,14 @@ def read_source(name: str, encoded: str) -> str:
     if extension == ".docx":
         text = docx_text(raw)
     else:
+        encoding = text_encoding(raw)
         try:
-            text = raw.decode(text_encoding(raw))
+            text = raw.decode(encoding)
         except UnicodeError as exc:
             raise ValueError("Save the text file as UTF-8 and choose it again.") from exc
+        # A guess: small numbers in a file that is no text look like UTF-16 too, but then give control characters.
+        if encoding in ("utf-16-le", "utf-16-be") and any(ord(char) < 32 and char not in "\t\n\v\f\r" for char in text):
+            raise ValueError("The selected file has no readable text.")
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if not text.strip() or "\0" in text:
         raise ValueError("The selected file has no readable text.")
